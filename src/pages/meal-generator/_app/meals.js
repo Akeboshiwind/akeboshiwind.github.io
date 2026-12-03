@@ -27,6 +27,8 @@ export const MEALS = [
   { id: 'green-pepper-besan', name: 'Green pepper besan', hue: 143 },
   { id: 'gutte-ki-subji', name: 'Gutte ki subji', hue: 263 },
   { id: 'lasagne', name: 'Lasagne', hue: 53 },
+  { id: 'zucchini-subji', name: 'Zucchini subji', hue: 113 },
+  { id: 'cabbage-peas-sandwich', name: 'Cabbage & peas sandwich', hue: 203 },
 ];
 
 const BY_ID = new Map(MEALS.map(m => [m.id, m]));
