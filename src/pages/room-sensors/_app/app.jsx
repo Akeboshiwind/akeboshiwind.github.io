@@ -2,7 +2,7 @@ import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { SectionLabel } from '../../../components/pixel/SectionLabel.jsx';
 import { useLocalStorage } from '../../../lib/useLocalStorage.js';
-import { perimeterPoint, snapToPerimeter } from './geometry.js';
+import { FP300, perimeterPoint, snapToPerimeter } from './geometry.js';
 import { sampleScene, seenByAny, score } from './scoring.js';
 import { SENSOR_LIMITS, edit, parsePlan } from './plan.js';
 import { bestPair, bestSingle } from './search.js';
@@ -215,6 +215,9 @@ function SpecSliders({ spec, onChange }) {
     <>
       <Slider label={`Angle ${spec.fovDegrees}°`} limits={SENSOR_LIMITS.fovDegrees} value={spec.fovDegrees} onChange={set('fovDegrees')} />
       <Slider label={`Range ${metres(spec.range)} m`} limits={SENSOR_LIMITS.range} value={spec.range} onChange={set('range')} />
+      <button className="pixel-button self-end" disabled={spec.fovDegrees === FP300.fovDegrees && spec.range === FP300.range} onClick={() => onChange(FP300)}>
+        Reset
+      </button>
     </>
   );
 }

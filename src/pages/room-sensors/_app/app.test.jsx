@@ -219,6 +219,18 @@ describe('Room Sensors', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Find 1 sensor' }));
       expect(stored().sensors.map(({ fovDegrees, range }) => [fovDegrees, range])).toEqual([[60, 3]]);
     });
+
+    test('resets the angle and range set beside the buttons to an FP300', () => {
+      render(<App />);
+      const search = within(screen.getByRole('group', { name: 'Search with' }));
+      const reset = search.getByRole('button', { name: 'Reset' });
+      expect(reset.disabled).toBe(true);
+      fireEvent.change(search.getByRole('slider', { name: /Angle/ }), { target: { value: '60' } });
+      fireEvent.change(search.getByRole('slider', { name: /Range/ }), { target: { value: '3' } });
+      fireEvent.click(reset);
+      expect(stored().searchWith).toEqual({ fovDegrees: 120, range: 6 });
+      expect(reset.disabled).toBe(true);
+    });
   });
 
   describe('selecting on the plan', () => {
@@ -333,6 +345,21 @@ describe('Room Sensors', () => {
       expect(sensor.getByText('Range 1 m')).toBeTruthy();
       expect([stored().sensors[0].fovDegrees, stored().sensors[0].range]).toEqual([60, 1]);
       expect(total()).not.toBe(before);
+    });
+
+    test("resets a selected sensor's angle and range to an FP300's", () => {
+      render(<App />);
+      const canvas = drawSquareRoom();
+      placeSensor(canvas);
+      choose('Select');
+      click(canvas, 3, 1);
+      const sensor = within(selected());
+      const reset = sensor.getByRole('button', { name: 'Reset' });
+      expect(reset.disabled).toBe(true);
+      fireEvent.change(sensor.getByRole('slider', { name: /Angle/ }), { target: { value: '60' } });
+      fireEvent.click(reset);
+      expect([stored().sensors[0].fovDegrees, stored().sensors[0].range]).toEqual([120, 6]);
+      expect(reset.disabled).toBe(true);
     });
 
     test('lets go of what is removed some other way', () => {
