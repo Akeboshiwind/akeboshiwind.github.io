@@ -10,6 +10,15 @@ const hall = parseRoom([pt(0, 0), pt(2, 0), pt(2, 14), pt(0, 14)]);
 const empty = { room: square, furniture: [], door: null, seats: [] };
 const DOWN = Math.PI / 2;
 
+// mulberry32: a seeded stand-in for Math.random.
+const seeded = (seed) => () => {
+  seed = (seed + 0x6d2b79f5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+const SEEDS = [1, 2, 3, 4, 5, 6, 7, 8];
+
 const rescore = (scene, sensors) => {
   const samples = sampleScene(scene);
   return score(samples, sensors.map((s) => seenBy(scene.room, samples, s)).reduce(union));
@@ -55,6 +64,14 @@ describe('bestSingle', () => {
     expect(bestSingle(scene, FP300).score.parts.front).toBe(1);
   });
 
+  test('breaks ties between equally good sensors in the order random gives, never at the cost of the score', () => {
+    const runs = SEEDS.map((seed) => bestSingle(empty, FP300, seeded(seed)));
+    expect(new Set(runs.map((r) => r.score.total)).size).toBe(1);
+    expect(runs[0].score.total).toBe(bestSingle(empty, FP300).score.total);
+    expect(new Set(runs.map((r) => JSON.stringify(r.sensors))).size).toBeGreaterThan(1);
+    expect(bestSingle(empty, FP300, seeded(1))).toEqual(runs[0]);
+  });
+
   test('takes the spec it is given', () => {
     const narrow = { fovDegrees: 60, range: 3 };
     expect(bestSingle(empty, narrow).sensors[0]).toMatchObject(narrow);
@@ -67,6 +84,13 @@ describe('bestPair', () => {
     const { sensors, score: s } = bestPair(scene, FP300);
     expect(sensors).toHaveLength(2);
     expect(s).toEqual(rescore(scene, sensors));
+  });
+
+  test('breaks ties between equally good pairs in the order random gives, never at the cost of the score', () => {
+    const runs = SEEDS.map((seed) => bestPair(empty, FP300, seeded(seed)));
+    expect(new Set(runs.map((r) => r.score.total)).size).toBe(1);
+    expect(runs[0].score.total).toBe(bestPair(empty, FP300).score.total);
+    expect(new Set(runs.map((r) => JSON.stringify(r.sensors))).size).toBeGreaterThan(1);
   });
 
   test('covers a hall longer than one sensor can reach', () => {

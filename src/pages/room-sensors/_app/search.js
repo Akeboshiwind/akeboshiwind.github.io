@@ -24,9 +24,20 @@ export const candidates = (room, spec) =>
     );
   });
 
-const viewsOf = (scene, spec) => {
+/** A Fisher–Yates shuffle of a copy of `items`, drawing from `random` as Math.random does. */
+const shuffled = (items, random) => {
+  const out = [...items];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+};
+
+/** Every candidate's view, in an order drawn from `random`, so that the searches' first-best-wins breaks ties at random. */
+const viewsOf = (scene, spec, random) => {
   const samples = sampleScene(scene);
-  const views = candidates(scene.room, spec).map((sensor) => {
+  const views = shuffled(candidates(scene.room, spec), random).map((sensor) => {
     const flags = seenBy(scene.room, samples, sensor);
     return { sensors: [sensor], flags, score: score(samples, flags) };
   });
@@ -35,9 +46,9 @@ const viewsOf = (scene, spec) => {
 
 const best = (views) => views.reduce((a, b) => (b.score.total > a.score.total ? b : a));
 
-/** The best single sensor, `{ sensors: [sensor], score }`, from every candidate. */
-export const bestSingle = (scene, spec) => {
-  const { sensors, score } = best(viewsOf(scene, spec).views);
+/** The best single sensor, `{ sensors: [sensor], score }`, from every candidate; among equals, the first in an order drawn from `random`. */
+export const bestSingle = (scene, spec, random = Math.random) => {
+  const { sensors, score } = best(viewsOf(scene, spec, random).views);
   return { sensors, score };
 };
 
@@ -76,9 +87,9 @@ const popcount = (n) => {
   return Math.imul((n + (n >>> 4)) & 0x0f0f0f0f, 0x01010101) >>> 24;
 };
 
-/** The best pair of sensors, `{ sensors: [a, b], score }`, from every pair of candidates. */
-export const bestPair = (scene, spec) => {
-  const { samples, views } = viewsOf(scene, spec);
+/** The best pair of sensors, `{ sensors: [a, b], score }`, from every pair of candidates; among equals, the first in an order drawn from `random`. */
+export const bestPair = (scene, spec, random = Math.random) => {
+  const { samples, views } = viewsOf(scene, spec, random);
   const { words, bits, wordShares } = packed(samples, views);
   let top = { total: -Infinity, pair: null };
   for (let a = 0; a < views.length; a++)
