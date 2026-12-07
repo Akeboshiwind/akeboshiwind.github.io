@@ -18,6 +18,9 @@ const UP = -Math.PI / 2;
 // How far from the pointer, in screen px, a click reaches for something to select, so a finger can pick a small item.
 const REACH_PX = 16;
 
+// As wide as leaves the whole plan, and a little of the page around it, on screen.
+const FITS_SCREEN = `calc((100svh - 4rem) * ${WORLD.width / WORLD.height})`;
+
 const TOOLS = [
   { id: 'select', label: 'Select' },
   { id: 'room', label: 'Room' },
@@ -159,18 +162,20 @@ function Plan({ plan, view, tool, selected, onEdit, onSelect, onDelete }) {
   };
 
   return (
-    <canvas
-      ref={canvas}
-      aria-label="Room plan"
-      tabIndex={0}
-      className="w-full pixel-panel touch-none select-none [image-rendering:pixelated]"
-      style={{ aspectRatio: `${WORLD.width} / ${WORLD.height}` }}
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp}
-      onPointerCancel={() => setGesture(null)}
-      onKeyDown={onKeyDown}
-    />
+    <div className="pixel-bleed">
+      <canvas
+        ref={canvas}
+        aria-label="Room plan"
+        tabIndex={0}
+        className="block w-full mx-auto pixel-panel touch-none select-none [image-rendering:pixelated]"
+        style={{ aspectRatio: `${WORLD.width} / ${WORLD.height}`, maxWidth: FITS_SCREEN }}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={() => setGesture(null)}
+        onKeyDown={onKeyDown}
+      />
+    </div>
   );
 }
 

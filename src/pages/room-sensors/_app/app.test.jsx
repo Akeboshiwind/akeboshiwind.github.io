@@ -36,6 +36,7 @@ const placeSensor = (canvas) => {
   fireEvent.pointerMove(canvas, at(3, 3));
   fireEvent.pointerUp(canvas, at(3, 3));
 };
+const planBox = () => screen.getByLabelText('Room plan').closest('.pixel-bleed');
 const total = () => screen.getByText('Score').closest('h2').nextElementSibling.textContent;
 
 describe('Room Sensors', () => {
@@ -51,7 +52,7 @@ describe('Room Sensors', () => {
     ['Room', 'Furniture', 'Door', 'Seat', 'Sensor'].forEach((tool) => {
       const button = screen.getByRole('button', { name: tool });
       fireEvent.click(button);
-      expect(button.parentElement.nextElementSibling).toBe(screen.getByLabelText('Room plan'));
+      expect(button.parentElement.nextElementSibling).toBe(planBox());
     });
   });
 
@@ -61,11 +62,17 @@ describe('Room Sensors', () => {
     const button = screen.getByRole('button', { name: 'Select' });
     fireEvent.click(button);
     const row = button.parentElement.nextElementSibling;
-    expect(row.nextElementSibling).toBe(canvas);
+    expect(row.nextElementSibling).toBe(planBox());
     expect(row.textContent).toBe('');
     click(canvas, 5, 3);
     expect(button.parentElement.nextElementSibling).toBe(row);
     expect(within(row).getByRole('group').getAttribute('aria-label')).toBe('Selected: Room');
+  });
+
+  test('the plan is wider than the text column, but never taller than the screen', () => {
+    render(<App />);
+    expect(planBox()).toBeTruthy();
+    expect(screen.getByLabelText('Room plan').style.maxWidth).toBe(`calc((100svh - 4rem) * ${WORLD.width / WORLD.height})`);
   });
 
   test('clicking back on the first corner closes the room, which no sensor yet sees', () => {
