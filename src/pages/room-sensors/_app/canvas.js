@@ -163,10 +163,11 @@ function drawScale(ctx, font, scale, width, height, colors) {
 
 const checker = (col, row) => (col + row) % 2 === 0;
 const hatch = (col, row) => (col + row) % 4 === 0;
+const dots = (col, row) => col % 2 === 0 && row % 2 === 0;
 
-function drawView(p, samples, flags, colors) {
+function drawView(p, { samples, flags, hidden }, colors) {
   samples.forEach(({ kind, point }, i) => {
-    if (kind === 'room' && flags[i]) p.pattern(point, SAMPLE_STEP, colors.accent, checker);
+    if (kind === 'room' && flags[i]) p.pattern(point, SAMPLE_STEP, colors.accent, hidden[i] ? dots : checker);
     if (kind === 'outside' && flags[i]) p.pattern(point, SAMPLE_STEP, colors.heading, hatch);
   });
 }
@@ -234,7 +235,7 @@ export function drawPlan(canvas, { plan, view, gesture, handles }) {
   ctx.fillRect(0, 0, width, height);
   drawGrid(ctx, scale, width, height, colors.border);
   drawScale(ctx, font, scale, width, height, colors);
-  if (view) drawView(p, view.samples, view.flags, colors);
+  if (view) drawView(p, view, colors);
   drawFurniture(ctx, p, scale, plan.furniture, colors);
   if (plan.room) p.stroke(plan.room, { color: colors.heading, closed: true });
   if (plan.room && plan.door) drawDoor(p, plan.room, plan.door, colors);

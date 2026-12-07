@@ -52,6 +52,7 @@ const outsideCells = (room, door) => {
  * The scene's samples, each `{ kind, point, blockers }`, front samples with the unit vector `faces` too.
  * People and fronts each come in the order of `seats`.
  * The room, its people and their fronts are seen with the door shut; the door area and outside with it open.
+ * Where there is a door, room samples carry `openBlockers` too, for drawing what the open door hides; nothing scores them.
  * Nothing is hidden by the furniture it is in, so a seat on a tall sofa is seen.
  */
 export const sampleScene = ({ room, furniture, door, seats }) => {
@@ -66,7 +67,7 @@ export const sampleScene = ({ room, furniture, door, seats }) => {
   const nearDoor = (p) => Math.hypot(p.x - doorCentre.x, p.y - doorCentre.y) <= DOOR_AREA_RADIUS;
 
   return [
-    ...cells.map(sample('room', shut)),
+    ...cells.map((point) => ({ ...sample('room', shut)(point), ...(door && { openBlockers: open(point) }) })),
     ...seats.map(({ x, y }) => sample('people', shut)({ x, y })),
     ...seats.map(({ x, y, facing }) => ({
       ...sample('front', shut)({ x, y }),
@@ -103,6 +104,13 @@ export const union = (a, b) => a.map((v, i) => v | b[i]);
 
 export const seenByAny = (room, samples, sensors) =>
   sensors.map((sensor) => seenBy(room, samples, sensor)).reduce(union, new Uint8Array(samples.length));
+
+/** One flag per sample: 1 where a room sample seen in `flags` is hidden from all of `sensors` while the door is open. */
+export const hiddenByDoor = (room, samples, flags, sensors) => {
+  const opened = samples.map((s) => (s.openBlockers ? { ...s, blockers: s.openBlockers } : s));
+  const open = seenByAny(room, opened, sensors);
+  return flags.map((seen, i) => (samples[i].openBlockers && seen && !open[i] ? 1 : 0));
+};
 
 /**
  * The fraction seen of each kind — null where there is none — and the total: the weighted mean of the parts

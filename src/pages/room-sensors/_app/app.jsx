@@ -6,7 +6,7 @@ import { Icon } from '../../../components/pixel/Icon.jsx';
 import closeIcon from 'pixelarticons/svg/close.svg?raw';
 import { useLocalStorage } from '../../../lib/useLocalStorage.js';
 import { FP300, perimeterPoint, snapToPerimeter } from './geometry.js';
-import { sampleScene, seenByAny, score, DEFAULT_WEIGHTS } from './scoring.js';
+import { sampleScene, seenByAny, hiddenByDoor, score, DEFAULT_WEIGHTS } from './scoring.js';
 import { SENSOR_LIMITS, WEIGHT_LIMITS, edit, parsePlan } from './plan.js';
 import { bestPair, bestSingle } from './search.js';
 import { WORLD, drawPlan } from './canvas.js';
@@ -431,7 +431,11 @@ export function App() {
   const { room, furniture, door, seats, sensors } = plan;
 
   const samples = useMemo(() => room && sampleScene({ room, furniture, door, seats }), [room, furniture, door, seats]);
-  const view = useMemo(() => samples && { samples, flags: seenByAny(room, samples, sensors) }, [room, samples, sensors]);
+  const view = useMemo(() => {
+    if (!samples) return null;
+    const flags = seenByAny(room, samples, sensors);
+    return { samples, flags, hidden: hiddenByDoor(room, samples, flags, sensors) };
+  }, [room, samples, sensors]);
   const result = view && score(view.samples, view.flags, plan.weights);
 
   const choose = (id) => {

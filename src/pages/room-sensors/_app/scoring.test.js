@@ -1,6 +1,6 @@
 import { describe, test, expect } from 'vitest';
 import { FP300, parseRoom, pointInPolygon } from './geometry.js';
-import { sampleScene, seenBy, seenByAny, union, score, shares, DEFAULT_WEIGHTS } from './scoring.js';
+import { sampleScene, seenBy, seenByAny, hiddenByDoor, union, score, shares, DEFAULT_WEIGHTS } from './scoring.js';
 
 const pt = (x, y) => ({ x, y });
 const square = [pt(0, 0), pt(4, 0), pt(4, 4), pt(0, 4)];
@@ -161,6 +161,37 @@ describe('seenBy', () => {
       const flags = seenBy(square, samples, sensor(0, 0.2, UP));
       expect(samples.filter((s, i) => s.kind === 'outside' && flags[i])).toEqual([]);
     });
+  });
+});
+
+describe('hiddenByDoor', () => {
+  const fromLeft = sensor(3, 0.875, RIGHT);
+  const pastLeaf = pt(2.125, 0.375);
+  const hidden = (scene, sensors) => {
+    const samples = sampleScene(scene);
+    const flags = hiddenByDoor(scene.room, samples, seenByAny(scene.room, samples, sensors), sensors);
+    return samples.filter((_, i) => flags[i]);
+  };
+
+  test('flags the room the sensors see with the door shut but not with it open', () => {
+    const scene = { ...empty, door };
+    const samples = sampleScene(scene);
+    const seen = seenByAny(square, samples, [fromLeft]);
+    const flags = hiddenByDoor(square, samples, seen, [fromLeft]);
+    const flagged = samples.filter((_, i) => flags[i]);
+    expect(flagged.some((s) => near(s.point, pastLeaf))).toBe(true);
+    flagged.forEach((s) => expect(s.kind).toBe('room'));
+    samples.forEach((_, i) => flags[i] && expect(seen[i]).toBe(1));
+  });
+
+  test('another sensor that sees past the open leaf leaves that room unflagged', () => {
+    const flagged = hidden({ ...empty, door }, [fromLeft, sensor(1, 0.125, Math.PI)]);
+    expect(flagged.some((s) => near(s.point, pastLeaf))).toBe(false);
+  });
+
+  test('flags nothing without a door, or with one swung out', () => {
+    expect(hidden(empty, [fromLeft])).toEqual([]);
+    expect(hidden({ ...empty, door: { ...door, swing: 'out' } }, [fromLeft])).toEqual([]);
   });
 });
 

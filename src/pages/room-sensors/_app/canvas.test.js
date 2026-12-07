@@ -1,6 +1,6 @@
 import { describe, test, expect } from 'vitest';
 import { FP300, parseRoom, perimeterPoint } from './geometry.js';
-import { sampleScene, seenByAny } from './scoring.js';
+import { sampleScene, seenByAny, hiddenByDoor } from './scoring.js';
 import { EMPTY } from './plan.js';
 import { WORLD, drawPlan } from './canvas.js';
 
@@ -38,7 +38,8 @@ describe('drawPlan', () => {
       sensors: [{ ...FP300, edge: 0, t: 0.3, facing: DOWN }, { ...FP300, edge: 0, t: 0.7, facing: DOWN }],
     };
     const samples = sampleScene(plan);
-    const view = { samples, flags: seenByAny(room, samples, plan.sensors) };
+    const flags = seenByAny(room, samples, plan.sensors);
+    const view = { samples, flags, hidden: hiddenByDoor(room, samples, flags, plan.sensors) };
     const { canvas, texts } = recordingCanvas();
 
     drawPlan(canvas, { plan, view, gesture: null, handles: [] });
@@ -49,6 +50,20 @@ describe('drawPlan', () => {
     expect(numbered(plan.seats)).toEqual(['1', '2', '3']);
     expect(numbered(plan.sensors.map((sensor) => perimeterPoint(room, sensor).point))).toEqual(['1', '2']);
     expect(texts.filter(({ x, y }) => x > 0.5 && y > 0.5)).toHaveLength(7);
+  });
+
+  test('draws room hidden while the door is open sparser than room seen, and unseen room not at all', () => {
+    const cell = (x, y) => ({ kind: 'room', point: pt(x, y) });
+    const view = { samples: [cell(2.125, 2.125), cell(3.125, 2.125), cell(4.125, 2.125)], flags: [1, 1, 0], hidden: [0, 1, 0] };
+    const { canvas, fills } = recordingCanvas();
+
+    drawPlan(canvas, { plan: EMPTY, view, gesture: null, handles: [] });
+
+    const inCell = ({ point }) => fills.filter(({ x, y }) => Math.abs(x - point.x) < 0.1 && Math.abs(y - point.y) < 0.1).length;
+    const [seen, hidden, unseen] = view.samples.map(inCell);
+    expect(hidden).toBeGreaterThan(0);
+    expect(hidden).toBeLessThan(seen);
+    expect(unseen).toBe(0);
   });
 
   test('draws a handle around what it marks, never over it, so a seat still shows whether it is seen', () => {
