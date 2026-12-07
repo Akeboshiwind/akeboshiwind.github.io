@@ -345,8 +345,12 @@ export function App() {
         {tool === 'room' && plan.draft.length >= 3 && <button className="pixel-button" onClick={() => onEdit({ type: 'close' })}>Close room</button>}
         <button className="pixel-button" data-variant="danger" onClick={() => onEdit({ type: 'clear' })}>Clear</button>
       </div>
+      {tool === 'select' && (
+        <div className="min-h-[28px]">
+          {selected && <Selected selection={selected} door={door} furniture={furniture} onEdit={onEdit} onDelete={deleteSelected} />}
+        </div>
+      )}
       <Plan plan={plan} view={view} tool={tool} selected={selected} onEdit={onEdit} onSelect={setSelection} onDelete={deleteSelected} />
-      {selected && <Selected selection={selected} door={door} furniture={furniture} onEdit={onEdit} onDelete={deleteSelected} />}
 
       <SectionLabel className="mt-6">Find sensors</SectionLabel>
       <p>Search the walls for where sensors with this viewing angle and range see the most, and replace the sensors placed with them.</p>

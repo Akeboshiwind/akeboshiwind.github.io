@@ -45,14 +45,27 @@ describe('Room Sensors', () => {
     ['Furniture', 'Door', 'Seat', 'Sensor'].forEach((tool) => expect(screen.getByRole('button', { name: tool }).disabled).toBe(true));
   });
 
-  test('the plan sits right under the tools, with no instructions between them, whichever tool is chosen', () => {
+  test('the plan sits right under the tools, with no instructions between them, whichever drawing tool is chosen', () => {
     render(<App />);
     drawSquareRoom();
-    ['Select', 'Room', 'Furniture', 'Door', 'Seat', 'Sensor'].forEach((tool) => {
+    ['Room', 'Furniture', 'Door', 'Seat', 'Sensor'].forEach((tool) => {
       const button = screen.getByRole('button', { name: tool });
       fireEvent.click(button);
       expect(button.parentElement.nextElementSibling).toBe(screen.getByLabelText('Room plan'));
     });
+  });
+
+  test('under Select, what is selected sits between the tools and the plan, in a row kept while nothing is', () => {
+    render(<App />);
+    const canvas = drawSquareRoom();
+    const button = screen.getByRole('button', { name: 'Select' });
+    fireEvent.click(button);
+    const row = button.parentElement.nextElementSibling;
+    expect(row.nextElementSibling).toBe(canvas);
+    expect(row.textContent).toBe('');
+    click(canvas, 5, 3);
+    expect(button.parentElement.nextElementSibling).toBe(row);
+    expect(within(row).getByRole('group').getAttribute('aria-label')).toBe('Selected: Room');
   });
 
   test('clicking back on the first corner closes the room, which no sensor yet sees', () => {
