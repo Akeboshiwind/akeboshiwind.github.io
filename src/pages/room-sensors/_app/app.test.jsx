@@ -1,5 +1,5 @@
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
-import { render, screen, cleanup, fireEvent, within } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, within, act } from '@testing-library/react';
 import { App } from './app.jsx';
 import { WORLD } from './canvas.js';
 
@@ -703,7 +703,7 @@ describe('Room Sensors', () => {
 
   describe('saving plans', () => {
     const button = (name) => screen.getByRole('button', { name });
-    const cards = () => screen.queryAllByRole('button', { name: /^Load saved plan/ });
+    const cards = () => screen.queryAllByRole('button', { name: /^Load / });
     const storedSaves = () => JSON.parse(localStorage.getItem('room-sensors_saved'));
 
     test('none at first, and nothing to save until there is a room', () => {
@@ -728,7 +728,7 @@ describe('Room Sensors', () => {
       drawSquareRoom();
       fireEvent.click(button('Save'));
       fireEvent.click(button('Clear'));
-      fireEvent.click(button('Load saved plan 1'));
+      fireEvent.click(button('Load Room 1'));
       expect(stored().room).not.toBeNull();
       expect(total()).toBe('0%');
       fireEvent.click(button('Undo'));
@@ -748,7 +748,7 @@ describe('Room Sensors', () => {
       fireEvent.click(button('Select'));
       click(canvas, 1, 3);
       expect(screen.getByRole('group', { name: 'Selected: Sensor 2' })).toBeTruthy();
-      fireEvent.click(button('Load saved plan 1'));
+      fireEvent.click(button('Load Room 1'));
       expect(screen.queryByRole('group', { name: /^Selected/ })).toBeNull();
     });
 
@@ -772,12 +772,82 @@ describe('Room Sensors', () => {
       fireEvent.click(button('Save'));
       placeSensor(canvas);
       fireEvent.click(button('Save'));
-      fireEvent.click(button('Delete saved plan 1'));
+      fireEvent.click(button('Delete Room 1'));
       expect(storedSaves().map((saved) => saved.plan.sensors.length)).toEqual([1]);
       expect(stored().sensors).toHaveLength(1);
       expect(button('Undo').disabled).toBe(false);
       fireEvent.click(button('Undo'));
       expect(cards()).toHaveLength(1);
+    });
+
+    test('are named after the next unused room number, each card loading by its name', () => {
+      render(<App />);
+      const canvas = drawSquareRoom();
+      fireEvent.click(button('Save'));
+      placeSensor(canvas);
+      fireEvent.click(button('Save'));
+      expect(cards().map((card) => card.getAttribute('aria-label'))).toEqual(['Load Room 1', 'Load Room 2']);
+      fireEvent.click(button('Delete Room 1'));
+      fireEvent.click(button('Save'));
+      expect(storedSaves().map((saved) => saved.name)).toEqual(['Room 2', 'Room 1']);
+    });
+
+    describe('renaming a saved plan', () => {
+      const nameField = (name) => screen.getByRole('textbox', { name: `Name of ${name}` });
+      const saveOne = () => {
+        render(<App />);
+        drawSquareRoom();
+        fireEvent.click(button('Save'));
+      };
+
+      test('takes the name typed in place under its card', () => {
+        saveOne();
+        const field = nameField('Room 1');
+        act(() => field.focus());
+        fireEvent.change(field, { target: { value: 'Lounge' } });
+        fireEvent.keyDown(field, { key: 'Enter' });
+        expect(document.activeElement).not.toBe(field);
+        expect(button('Load Lounge')).toBeTruthy();
+        expect(nameField('Lounge').value).toBe('Lounge');
+        expect(storedSaves().map((saved) => saved.name)).toEqual(['Lounge']);
+      });
+
+      test('is not an edit to the plan, so Undo steps back through the plan and leaves the name', () => {
+        saveOne();
+        const field = nameField('Room 1');
+        fireEvent.change(field, { target: { value: 'Lounge' } });
+        fireEvent.blur(field);
+        fireEvent.click(button('Undo'));
+        expect(stored().room).toBeNull();
+        expect(storedSaves().map((saved) => saved.name)).toEqual(['Lounge']);
+      });
+
+      test.each([
+        ['Escape is pressed', (field) => fireEvent.keyDown(field, { key: 'Escape' })],
+        ['the name is left blank', (field) => fireEvent.change(field, { target: { value: '  ' } })],
+      ])('keeps its name where %s', (_, abandon) => {
+        saveOne();
+        const field = nameField('Room 1');
+        act(() => field.focus());
+        fireEvent.change(field, { target: { value: 'Lounge' } });
+        abandon(field);
+        act(() => field.blur());
+        expect(nameField('Room 1').value).toBe('Room 1');
+        expect(storedSaves().map((saved) => saved.name)).toEqual(['Room 1']);
+      });
+    });
+
+    test('saved before they had names still load, named after the next unused room number', () => {
+      render(<App />);
+      drawSquareRoom();
+      fireEvent.click(button('Save'));
+      const [{ name, ...unnamed }] = storedSaves();
+      localStorage.setItem('room-sensors_saved', JSON.stringify([unnamed]));
+      cleanup();
+      render(<App />);
+      fireEvent.click(button('Clear'));
+      fireEvent.click(button('Load Room 1'));
+      expect(stored().room).toEqual(unnamed.plan.room);
     });
 
     test('are kept between visits, dropping any that no longer parse', () => {
@@ -789,7 +859,7 @@ describe('Room Sensors', () => {
       cleanup();
       render(<App />);
       expect(cards()).toHaveLength(1);
-      fireEvent.click(button('Load saved plan 1'));
+      fireEvent.click(button('Load Room 1'));
       expect(stored().room).toEqual(kept.plan.room);
     });
   });

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { flushSync } from 'react-dom';
 import { SectionLabel } from '../../../components/pixel/SectionLabel.jsx';
 import { Icon } from '../../../components/pixel/Icon.jsx';
 import closeIcon from 'pixelarticons/svg/close.svg?raw';
@@ -13,7 +14,7 @@ import { GRID, rectBetween, snap } from './grid.js';
 import { current, handlesOf } from './select.js';
 import { dragTo, grab } from './drag.js';
 import { record, redo, start, undo } from './history.js';
-import { parseSaved } from './saved.js';
+import { nextName, parseSaved } from './saved.js';
 
 const PREFIX = 'room-sensors_';
 // How far the pointer moves, in metres, before a drag aims rather than a click placing.
@@ -308,7 +309,40 @@ function thumbnailOf({ width, height }, plan, view) {
   return thumbnail.toDataURL('image/png');
 }
 
-function SavedCard({ saved, name, onLoad, onDelete }) {
+function NameField({ name, onRename }) {
+  const [draft, setDraft] = useState(null);
+  const commit = () => {
+    if (draft?.trim()) onRename(draft.trim());
+    setDraft(null);
+  };
+  return (
+    <input
+      type="text"
+      className="pixel-field w-full mt-1"
+      aria-label={`Name of ${name}`}
+      spellCheck={false}
+      autoComplete="off"
+      value={draft ?? name}
+      onFocus={(e) => {
+        setDraft(name);
+        e.target.select();
+      }}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') e.target.blur();
+        if (e.key === 'Escape') {
+          // Flushed so the blur that follows sees no draft to commit.
+          flushSync(() => setDraft(null));
+          e.target.blur();
+        }
+      }}
+    />
+  );
+}
+
+function SavedCard({ saved, onLoad, onRename, onDelete }) {
+  const { name } = saved;
   return (
     <div className="relative group">
       <button className="block w-full cursor-pointer" aria-label={`Load ${name}`} onClick={onLoad}>
@@ -323,11 +357,12 @@ function SavedCard({ saved, name, onLoad, onDelete }) {
       >
         <Icon svg={closeIcon} className="w-3 h-3" />
       </button>
+      <NameField name={name} onRename={onRename} />
     </div>
   );
 }
 
-function Saved({ saved, canSave, onSave, onLoad, onDelete }) {
+function Saved({ saved, canSave, onSave, onLoad, onRename, onDelete }) {
   return (
     <>
       <SectionLabel
@@ -343,8 +378,14 @@ function Saved({ saved, canSave, onSave, onLoad, onDelete }) {
       <div className="pt-2 pr-2">
         {saved.length ? (
           <div className="grid grid-cols-2 gap-2">
-            {saved.map((entry, i) => (
-              <SavedCard key={entry.id} saved={entry} name={`saved plan ${i + 1}`} onLoad={() => onLoad(entry)} onDelete={() => onDelete(entry)} />
+            {saved.map((entry) => (
+              <SavedCard
+                key={entry.id}
+                saved={entry}
+                onLoad={() => onLoad(entry)}
+                onRename={(name) => onRename(entry, name)}
+                onDelete={() => onDelete(entry)}
+              />
             ))}
           </div>
         ) : (
@@ -417,11 +458,16 @@ export function App() {
     setSelection(null);
   };
 
-  const save = () => setSaved((list) => [...list, { id: crypto.randomUUID(), plan, thumbnail: thumbnailOf(canvas.current, plan, view) }]);
+  const save = () =>
+    setSaved((list) => [
+      ...list,
+      { id: crypto.randomUUID(), name: nextName(list.map(({ name }) => name)), plan, thumbnail: thumbnailOf(canvas.current, plan, view) },
+    ]);
   const load = (entry) => {
     onEdit({ type: 'load', plan: entry.plan });
     setSelection(null);
   };
+  const rename = ({ id }, name) => setSaved((list) => list.map((entry) => (entry.id === id ? { ...entry, name } : entry)));
   const unsave = ({ id }) => setSaved((list) => list.filter((entry) => entry.id !== id));
 
   const find = (search) => () => onEdit({ type: 'found', sensors: search({ room, furniture, door, seats }, plan.searchWith, plan.weights).sensors });
@@ -463,7 +509,7 @@ export function App() {
       {result ? <Score result={result} /> : <p>Close a room to score it.</p>}
       <Weights weights={plan.weights} onChange={(weights, gesture) => onEdit({ type: 'weights', weights }, gesture)} />
 
-      <Saved saved={saved} canSave={room !== null} onSave={save} onLoad={load} onDelete={unsave} />
+      <Saved saved={saved} canSave={room !== null} onSave={save} onLoad={load} onRename={rename} onDelete={unsave} />
     </main>
   );
 }
