@@ -91,36 +91,92 @@ describe('Room Sensors', () => {
     expect(total()).toBe('0%');
   });
 
-  describe('once the room closes, the next click furnishes it rather than starting another', () => {
+  describe('drawing anything returns to Select', () => {
     const pressed = (name) => screen.getByRole('button', { name }).getAttribute('aria-pressed');
+    const choose = (name) => fireEvent.click(screen.getByRole('button', { name }));
+    const dragOn = (canvas, from, to) => {
+      fireEvent.pointerDown(canvas, at(...from));
+      fireEvent.pointerMove(canvas, at(...to));
+      fireEvent.pointerUp(canvas, at(...to));
+    };
 
-    test('closed by clicking the first corner', () => {
+    test('a room, closed by clicking the first corner', () => {
       render(<App />);
       drawSquareRoom();
-      expect([pressed('Room'), pressed('Furniture')]).toEqual(['false', 'true']);
+      expect([pressed('Room'), pressed('Select')]).toEqual(['false', 'true']);
     });
 
-    test('closed with Close room', () => {
+    test('a room, closed with Close room', () => {
       render(<App />);
       const canvas = screen.getByLabelText('Room plan');
       [[1, 1], [5, 1], [5, 5]].forEach(([x, y]) => click(canvas, x, y));
+      expect(pressed('Room')).toBe('true');
       fireEvent.click(screen.getByRole('button', { name: 'Close room' }));
-      expect([pressed('Room'), pressed('Furniture')]).toEqual(['false', 'true']);
+      expect([pressed('Room'), pressed('Select')]).toEqual(['false', 'true']);
     });
 
-    test('closed in place of another', () => {
+    test('a room, closed in place of another', () => {
       render(<App />);
       drawSquareRoom();
-      fireEvent.click(screen.getByRole('button', { name: 'Room' }));
+      choose('Room');
       drawSquareRoom();
-      expect([pressed('Room'), pressed('Furniture')]).toEqual(['false', 'true']);
+      expect([pressed('Room'), pressed('Select')]).toEqual(['false', 'true']);
     });
 
-    test('until it is cleared', () => {
+    test('a room, closed after Clear, with nothing selected', () => {
+      render(<App />);
+      const canvas = drawSquareRoom();
+      click(canvas, 5, 3);
+      expect(screen.getByRole('group', { name: 'Selected: Room' })).toBeTruthy();
+      choose('Clear');
+      drawSquareRoom();
+      expect(pressed('Select')).toBe('true');
+      expect(screen.queryByRole('group', { name: /^Selected/ })).toBeNull();
+    });
+
+    test('but with no room, Room stays the tool', () => {
       render(<App />);
       drawSquareRoom();
-      fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
-      expect([pressed('Room'), pressed('Furniture')]).toEqual(['true', 'false']);
+      choose('Clear');
+      expect([pressed('Room'), pressed('Select')]).toEqual(['true', 'false']);
+    });
+
+    test.each([
+      ['furniture', 'Furniture', (canvas) => dragOn(canvas, [2, 2], [3, 3]), () => stored().furniture],
+      ['a door', 'Door', (canvas) => click(canvas, 3, 5), () => [stored().door]],
+      ['a seat', 'Seat', (canvas) => click(canvas, 3, 3), () => stored().seats],
+      ['a sensor', 'Sensor', (canvas) => dragOn(canvas, [3, 1], [3, 3]), () => stored().sensors],
+    ])('%s, placed', (_, tool, draw, placed) => {
+      render(<App />);
+      const canvas = drawSquareRoom();
+      choose(tool);
+      draw(canvas);
+      expect(placed()).toHaveLength(1);
+      expect([pressed(tool), pressed('Select')]).toEqual(['false', 'true']);
+      expect(screen.queryByRole('group', { name: /^Selected/ })).toBeNull();
+    });
+
+    test.each([
+      ['furniture smaller than the grid', 'Furniture', (canvas) => dragOn(canvas, [2, 2], [2.1, 2.1])],
+      ['a seat outside the room', 'Seat', (canvas) => click(canvas, 7, 3)],
+    ])('but not %s, which places nothing', (_, tool, draw) => {
+      render(<App />);
+      const canvas = drawSquareRoom();
+      choose(tool);
+      const before = stored();
+      draw(canvas);
+      expect(stored()).toEqual(before);
+      expect(pressed(tool)).toBe('true');
+    });
+
+    test('but not a door on a wall too short for it, which places nothing', () => {
+      render(<App />);
+      const canvas = screen.getByLabelText('Room plan');
+      [[1, 1], [5, 1], [5, 1.5], [1, 1.5], [1, 1]].forEach(([x, y]) => click(canvas, x, y));
+      choose('Door');
+      click(canvas, 5.1, 1.25);
+      expect(stored().door).toBeNull();
+      expect(pressed('Door')).toBe('true');
     });
   });
 

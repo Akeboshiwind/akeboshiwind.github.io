@@ -51,7 +51,7 @@ function press(tool, plan, p) {
       return plan.draft.length >= 3 && same(corner, plan.draft[0]) ? { edit: { type: 'close' } } : { edit: { type: 'corner', point: corner } };
     }
     case 'door':
-      return { edit: { type: 'door', at: p } };
+      return { place: { type: 'door', at: p } };
     case 'furniture':
       return { gesture: { tool, from: snap(p), rect: rectBetween(snap(p), snap(p)) } };
     case 'seat':
@@ -112,7 +112,7 @@ function useWidth(ref) {
   return width;
 }
 
-function Plan({ plan, view, tool, selected, onEdit, onSelect, onDelete }) {
+function Plan({ plan, view, tool, selected, onEdit, onPlace, onSelect, onDelete }) {
   const canvas = useRef(null);
   const width = useWidth(canvas);
   const theme = useThemeVersion();
@@ -146,13 +146,14 @@ function Plan({ plan, view, tool, selected, onEdit, onSelect, onDelete }) {
     }
     const started = press(tool, plan, toWorld(e));
     if (started.edit) onEdit(started.edit);
+    if (started.place) onPlace(started.place);
     if (started.gesture) hold(e, started.gesture);
   };
   const onPointerMove = (e) => gesture && setGesture(drag(gesture, toWorld(e)));
   const onPointerUp = () => {
     if (!gesture) return;
     const made = release(gesture);
-    if (made) onEdit(made);
+    if (made) (gesture.tool === 'select' ? onEdit : onPlace)(made);
     setGesture(null);
   };
   const onKeyDown = (e) => {
@@ -269,18 +270,24 @@ export function App() {
   const view = useMemo(() => samples && { samples, flags: seenByAny(room, samples, sensors) }, [room, samples, sensors]);
   const result = view && score(view.samples, view.flags);
 
-  // Keyed on whether there is a room and a draft, not on the room itself, which a moved corner replaces.
-  const drafting = plan.draft.length > 0;
-  const hasRoom = room !== null;
-  useEffect(() => {
-    if (!drafting) setTool(hasRoom ? 'furniture' : 'room');
-  }, [drafting, hasRoom]);
-
-  const selected = tool === 'select' ? current(plan, selection) : null;
   const choose = (id) => {
     setTool(id);
     setSelection(null);
   };
+
+  // Keyed on whether there is a room and a draft, not on the room itself, which a moved corner replaces.
+  const drafting = plan.draft.length > 0;
+  const hasRoom = room !== null;
+  useEffect(() => {
+    if (!drafting) choose(hasRoom ? 'select' : 'room');
+  }, [drafting, hasRoom]);
+
+  const place = (action) => {
+    if (edit(plan, action) !== plan) choose('select');
+    onEdit(action);
+  };
+
+  const selected = tool === 'select' ? current(plan, selection) : null;
   const deleteSelected = () => {
     if (!selected || selected.kind === 'room') return;
     onEdit({ type: 'remove', ...selected });
@@ -308,7 +315,7 @@ export function App() {
           {selected && <Selected selection={selected} door={door} furniture={furniture} sensors={sensors} onEdit={onEdit} onDelete={deleteSelected} />}
         </div>
       )}
-      <Plan plan={plan} view={view} tool={tool} selected={selected} onEdit={onEdit} onSelect={setSelection} onDelete={deleteSelected} />
+      <Plan plan={plan} view={view} tool={tool} selected={selected} onEdit={onEdit} onPlace={place} onSelect={setSelection} onDelete={deleteSelected} />
 
       <SectionLabel className="mt-6">Find sensors</SectionLabel>
       <p>Search the walls for where sensors with this viewing angle and range see the most, and replace the sensors placed with them.</p>
