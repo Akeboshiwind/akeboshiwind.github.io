@@ -271,7 +271,7 @@ function Placed({ plan, onEdit }) {
 const KINDS = { room: 'Room', door: 'Door', furniture: 'Furniture', seat: 'Seat', sensor: 'Sensor' };
 const nameOf = ({ kind, index }) => (index === undefined ? KINDS[kind] : `${KINDS[kind]} ${index + 1}`);
 
-function Selected({ selection, door, furniture, onEdit, onDelete }) {
+function Selected({ selection, door, furniture, sensors, onEdit, onDelete }) {
   const name = nameOf(selection);
   return (
     <div role="group" aria-label={`Selected: ${name}`} className="flex flex-wrap items-center gap-2">
@@ -292,6 +292,9 @@ function Selected({ selection, door, furniture, onEdit, onDelete }) {
           />
           Tall, blocks sensors
         </label>
+      )}
+      {selection.kind === 'sensor' && (
+        <SpecSliders spec={sensors[selection.index]} onChange={(spec) => onEdit({ type: 'spec', index: selection.index, spec })} />
       )}
       {selection.kind !== 'room' && <button className="pixel-button" data-variant="danger" onClick={onDelete}>Delete</button>}
     </div>
@@ -352,7 +355,7 @@ export function App() {
       </div>
       {tool === 'select' && (
         <div className="min-h-[28px]">
-          {selected && <Selected selection={selected} door={door} furniture={furniture} onEdit={onEdit} onDelete={deleteSelected} />}
+          {selected && <Selected selection={selected} door={door} furniture={furniture} sensors={sensors} onEdit={onEdit} onDelete={deleteSelected} />}
         </div>
       )}
       <Plan plan={plan} view={view} tool={tool} selected={selected} onEdit={onEdit} onSelect={setSelection} onDelete={deleteSelected} />

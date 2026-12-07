@@ -300,6 +300,23 @@ describe('Room Sensors', () => {
       expect([tall.checked, placed.checked]).toEqual([false, false]);
     });
 
+    test("changes a selected sensor's angle and range", () => {
+      render(<App />);
+      const canvas = drawSquareRoom();
+      placeSensor(canvas);
+      choose('Select');
+      click(canvas, 3, 1);
+      const sensor = within(selected());
+      const placed = within(screen.getByRole('listitem', { name: 'Sensor 1' }));
+      const before = total();
+      fireEvent.change(sensor.getByRole('slider', { name: /Angle/ }), { target: { value: '60' } });
+      fireEvent.change(sensor.getByRole('slider', { name: /Range/ }), { target: { value: '1' } });
+      expect(sensor.getByText('Angle 60°')).toBeTruthy();
+      expect(sensor.getByText('Range 1 m')).toBeTruthy();
+      expect([placed.getByRole('slider', { name: /Angle/ }).value, placed.getByRole('slider', { name: /Range/ }).value]).toEqual(['60', '1']);
+      expect(total()).not.toBe(before);
+    });
+
     test('lets go of what is removed some other way', () => {
       render(<App />);
       const canvas = drawSquareRoom();
