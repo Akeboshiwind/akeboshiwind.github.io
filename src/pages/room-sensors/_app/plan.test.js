@@ -1,6 +1,7 @@
 import { describe, test, expect } from 'vitest';
 import { FP300 } from './geometry.js';
-import { EMPTY, DOOR_WIDTH, SENSOR_LIMITS, edit, parsePlan } from './plan.js';
+import { EMPTY, DOOR_WIDTH, SENSOR_LIMITS, WEIGHT_LIMITS, edit, parsePlan } from './plan.js';
+import { DEFAULT_WEIGHTS } from './scoring.js';
 
 const pt = (x, y) => ({ x, y });
 const corners = [pt(0, 0), pt(4, 0), pt(4, 4), pt(0, 4)];
@@ -261,8 +262,40 @@ describe('the sensor a search looks for', () => {
   });
 });
 
+describe('the score weighting', () => {
+  test('is the default until it is told otherwise', () => {
+    expect(EMPTY.weights).toEqual(DEFAULT_WEIGHTS);
+  });
+
+  test('changes one part at a time', () => {
+    const heavy = edit(room, { type: 'weights', weights: { people: 0.6 } });
+    expect(heavy.weights).toEqual({ ...DEFAULT_WEIGHTS, people: 0.6 });
+    expect(edit(heavy, { type: 'weights', weights: DEFAULT_WEIGHTS }).weights).toEqual(DEFAULT_WEIGHTS);
+  });
+
+  test.each([
+    { room: WEIGHT_LIMITS.max + 0.05 },
+    { outside: WEIGHT_LIMITS.min - 0.05 },
+    { door: Number.NaN },
+    { range: 0.5 },
+  ])('refuses %o', (weights) => {
+    expect(edit(room, { type: 'weights', weights })).toBe(room);
+  });
+
+  test('is kept when a new room is drawn', () => {
+    const heavy = edit(room, { type: 'weights', weights: { front: 0 } });
+    const redrawn = [...corners.map((point) => ({ type: 'corner', point })), { type: 'close' }].reduce(edit, heavy);
+    expect(redrawn.weights).toEqual({ ...DEFAULT_WEIGHTS, front: 0 });
+  });
+});
+
 test('clearing starts again', () => {
   expect(edit(room, { type: 'clear' })).toBe(EMPTY);
+});
+
+test('loading a saved plan replaces the plan with it', () => {
+  const saved = edit(room, { type: 'seat', seat: { x: 2, y: 2, facing: 0 } });
+  expect(edit(EMPTY, { type: 'load', plan: saved })).toBe(saved);
 });
 
 describe('loading a stored plan', () => {
@@ -276,6 +309,7 @@ describe('loading a stored plan', () => {
     { type: 'sensor', sensor: { edge: 1, t: 0.5, facing: Math.PI } },
     { type: 'spec', index: 0, spec: { fovDegrees: 90, range: 3.5 } },
     { type: 'search with', spec: { fovDegrees: 60, range: 4 } },
+    { type: 'weights', weights: { room: 0.5, outside: 1 } },
   ].reduce(edit, room);
   const stored = (plan) => JSON.parse(JSON.stringify(plan));
 
@@ -289,6 +323,11 @@ describe('loading a stored plan', () => {
     extra.colour = 'red';
     extra.sensors[0].brand = 'Aqara';
     expect(parsePlan(extra)).toEqual(furnished);
+  });
+
+  test('a plan stored before it had weights loads with the default weights', () => {
+    const { weights, ...unweighted } = stored(furnished);
+    expect(parsePlan(unweighted)).toEqual({ ...furnished, weights: DEFAULT_WEIGHTS });
   });
 
   const broken = (change) => {
@@ -322,6 +361,8 @@ describe('loading a stored plan', () => {
     ['a sensor with no range', broken((p) => { delete p.sensors[0].range; })],
     ['a search for a sensor beyond the limits', broken((p) => { p.searchWith.range = SENSOR_LIMITS.range.max + 1; })],
     ['a search for no sensor', broken((p) => { delete p.searchWith; })],
+    ['a weight beyond the limits', broken((p) => { p.weights.people = WEIGHT_LIMITS.max + 1; })],
+    ['weights missing a part', broken((p) => { delete p.weights.door; })],
   ])('%s loads as an empty plan', (_, value) => {
     expect(parsePlan(value)).toBe(EMPTY);
   });

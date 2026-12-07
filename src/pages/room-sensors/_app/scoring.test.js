@@ -1,6 +1,6 @@
 import { describe, test, expect } from 'vitest';
 import { FP300, parseRoom, pointInPolygon } from './geometry.js';
-import { sampleScene, seenBy, seenByAny, union, score, shares, WEIGHTS, OUTSIDE_PENALTY } from './scoring.js';
+import { sampleScene, seenBy, seenByAny, hiddenByDoor, union, score, shares, DEFAULT_WEIGHTS } from './scoring.js';
 
 const pt = (x, y) => ({ x, y });
 const square = [pt(0, 0), pt(4, 0), pt(4, 4), pt(0, 4)];
@@ -164,6 +164,37 @@ describe('seenBy', () => {
   });
 });
 
+describe('hiddenByDoor', () => {
+  const fromLeft = sensor(3, 0.875, RIGHT);
+  const pastLeaf = pt(2.125, 0.375);
+  const hidden = (scene, sensors) => {
+    const samples = sampleScene(scene);
+    const flags = hiddenByDoor(scene.room, samples, seenByAny(scene.room, samples, sensors), sensors);
+    return samples.filter((_, i) => flags[i]);
+  };
+
+  test('flags the room the sensors see with the door shut but not with it open', () => {
+    const scene = { ...empty, door };
+    const samples = sampleScene(scene);
+    const seen = seenByAny(square, samples, [fromLeft]);
+    const flags = hiddenByDoor(square, samples, seen, [fromLeft]);
+    const flagged = samples.filter((_, i) => flags[i]);
+    expect(flagged.some((s) => near(s.point, pastLeaf))).toBe(true);
+    flagged.forEach((s) => expect(s.kind).toBe('room'));
+    samples.forEach((_, i) => flags[i] && expect(seen[i]).toBe(1));
+  });
+
+  test('another sensor that sees past the open leaf leaves that room unflagged', () => {
+    const flagged = hidden({ ...empty, door }, [fromLeft, sensor(1, 0.125, Math.PI)]);
+    expect(flagged.some((s) => near(s.point, pastLeaf))).toBe(false);
+  });
+
+  test('flags nothing without a door, or with one swung out', () => {
+    expect(hidden(empty, [fromLeft])).toEqual([]);
+    expect(hidden({ ...empty, door: { ...door, swing: 'out' } }, [fromLeft])).toEqual([]);
+  });
+});
+
 describe('union', () => {
   test('a sample is seen when either sensor sees it', () => {
     expect(union(Uint8Array.of(1, 0, 1, 0), Uint8Array.of(1, 1, 0, 0))).toEqual(Uint8Array.of(1, 1, 1, 0));
@@ -188,34 +219,34 @@ describe('score', () => {
 
   test('each part is the fraction of its samples seen', () => {
     const flags = Uint8Array.of(1, 1, 1, 0, 1, 0, 1, 0, 1, 0);
-    expect(score(samples, flags).parts).toEqual({ room: 0.75, people: 1, front: 0, door: 0.5, outside: 0.5 });
+    expect(score(samples, flags, DEFAULT_WEIGHTS).parts).toEqual({ room: 0.75, people: 1, front: 0, door: 0.5, outside: 0.5 });
   });
 
   test('seeing everything inside and nothing outside scores 1', () => {
-    expect(score(samples, Uint8Array.of(1, 1, 1, 1, 1, 1, 1, 1, 0, 0)).total).toBeCloseTo(1);
+    expect(score(samples, Uint8Array.of(1, 1, 1, 1, 1, 1, 1, 1, 0, 0), DEFAULT_WEIGHTS).total).toBeCloseTo(1);
   });
 
   test('seeing all of outside costs the outside penalty', () => {
-    expect(score(samples, new Uint8Array(samples.length).fill(1)).total).toBeCloseTo(1 - OUTSIDE_PENALTY);
-    expect(score(samples, Uint8Array.of(0, 0, 0, 0, 0, 0, 0, 0, 1, 1)).total).toBeCloseTo(-OUTSIDE_PENALTY);
+    expect(score(samples, new Uint8Array(samples.length).fill(1), DEFAULT_WEIGHTS).total).toBeCloseTo(1 - DEFAULT_WEIGHTS.outside);
+    expect(score(samples, Uint8Array.of(0, 0, 0, 0, 0, 0, 0, 0, 1, 1), DEFAULT_WEIGHTS).total).toBeCloseTo(-DEFAULT_WEIGHTS.outside);
   });
 
   test('the total weighs the parts inside', () => {
     const flags = Uint8Array.of(1, 1, 1, 1, 0, 0, 0, 0, 0, 0);
-    const inside = WEIGHTS.room + WEIGHTS.people + WEIGHTS.front + WEIGHTS.door;
-    expect(score(samples, flags).total).toBeCloseTo(WEIGHTS.room / inside);
+    const inside = DEFAULT_WEIGHTS.room + DEFAULT_WEIGHTS.people + DEFAULT_WEIGHTS.front + DEFAULT_WEIGHTS.door;
+    expect(score(samples, flags, DEFAULT_WEIGHTS).total).toBeCloseTo(DEFAULT_WEIGHTS.room / inside);
   });
 
   test('a part with nothing to see is null, and leaves the total', () => {
     const roomOnly = [{ kind: 'room' }, { kind: 'room' }];
-    const { parts, total } = score(roomOnly, Uint8Array.of(1, 0));
+    const { parts, total } = score(roomOnly, Uint8Array.of(1, 0), DEFAULT_WEIGHTS);
     expect(parts).toEqual({ room: 0.5, people: null, front: null, door: null, outside: null });
     expect(total).toBeCloseTo(0.5);
   });
 });
 
 describe('shares', () => {
-  const total = (samples, flags) => shares(samples).reduce((s, share, i) => s + share * flags[i], 0);
+  const total = (samples, flags, weights = DEFAULT_WEIGHTS) => shares(samples, weights).reduce((s, share, i) => s + share * flags[i], 0);
 
   test.each([
     ['every kind', ['room', 'room', 'room', 'people', 'front', 'door', 'door', 'outside', 'outside', 'outside']],
@@ -225,7 +256,16 @@ describe('shares', () => {
     const samples = kinds.map((kind) => ({ kind }));
     for (let bits = 0; bits < 2 ** samples.length; bits++) {
       const flags = Uint8Array.from(samples, (_, i) => (bits >> i) & 1);
-      expect(total(samples, flags)).toBeCloseTo(score(samples, flags).total, 12);
+      expect(total(samples, flags)).toBeCloseTo(score(samples, flags, DEFAULT_WEIGHTS).total, 12);
+    }
+  });
+
+  test('sum to the total when nothing inside the room counts', () => {
+    const samples = ['room', 'people', 'outside'].map((kind) => ({ kind }));
+    const weights = { ...DEFAULT_WEIGHTS, room: 0, people: 0 };
+    for (let bits = 0; bits < 2 ** samples.length; bits++) {
+      const flags = Uint8Array.from(samples, (_, i) => (bits >> i) & 1);
+      expect(total(samples, flags, weights)).toBeCloseTo(score(samples, flags, weights).total, 12);
     }
   });
 });

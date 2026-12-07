@@ -1,15 +1,20 @@
-import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { flushSync } from 'react-dom';
 import { SectionLabel } from '../../../components/pixel/SectionLabel.jsx';
+import { Icon } from '../../../components/pixel/Icon.jsx';
+import closeIcon from 'pixelarticons/svg/close.svg?raw';
 import { useLocalStorage } from '../../../lib/useLocalStorage.js';
-import { perimeterPoint, snapToPerimeter } from './geometry.js';
-import { sampleScene, seenByAny, score } from './scoring.js';
-import { SENSOR_LIMITS, edit, parsePlan } from './plan.js';
+import { FP300, perimeterPoint, snapToPerimeter } from './geometry.js';
+import { sampleScene, seenByAny, hiddenByDoor, score, DEFAULT_WEIGHTS } from './scoring.js';
+import { SENSOR_LIMITS, WEIGHT_LIMITS, edit, parsePlan } from './plan.js';
 import { bestPair, bestSingle } from './search.js';
 import { WORLD, drawPlan } from './canvas.js';
 import { GRID, rectBetween, snap } from './grid.js';
 import { current, handlesOf } from './select.js';
 import { dragTo, grab } from './drag.js';
+import { record, redo, start, undo } from './history.js';
+import { nextName, parseSaved } from './saved.js';
 
 const PREFIX = 'room-sensors_';
 // How far the pointer moves, in metres, before a drag aims rather than a click placing.
@@ -18,21 +23,27 @@ const UP = -Math.PI / 2;
 // How far from the pointer, in screen px, a click reaches for something to select, so a finger can pick a small item.
 const REACH_PX = 16;
 
+// Small, as each saved plan's picture is a data URL in localStorage.
+const THUMBNAIL = { width: 120, height: Math.round((120 * WORLD.height) / WORLD.width) };
+
+// As wide as leaves the whole plan, and a little of the page around it, on screen.
+const FITS_SCREEN = `calc((100svh - 4rem) * ${WORLD.width / WORLD.height})`;
+
 const TOOLS = [
-  { id: 'select', label: 'Select', hint: 'Click something placed to select it; Delete removes it. Drag furniture or a seat to move it, a sensor or the door to slide it along the walls, furniture’s corners to resize it, the room’s corners to move them, or the handle ahead of a seat or sensor to turn it.' },
-  { id: 'room', label: 'Room', hint: 'Click each corner, then click the first again or Close room.' },
-  { id: 'furniture', label: 'Furniture', hint: 'Drag out a piece of furniture.' },
-  { id: 'door', label: 'Door', hint: 'Click a wall at least 90 cm long.' },
-  { id: 'seat', label: 'Seat', hint: 'Click inside the room, and drag the way the person faces.' },
-  { id: 'sensor', label: 'Sensor', hint: 'Click a wall, and drag the way the sensor faces.' },
+  { id: 'select', label: 'Select' },
+  { id: 'room', label: 'Room' },
+  { id: 'furniture', label: 'Furniture' },
+  { id: 'door', label: 'Door' },
+  { id: 'seat', label: 'Seat' },
+  { id: 'sensor', label: 'Sensor' },
 ];
 
 const PARTS = [
-  ['room', 'Room'],
-  ['people', 'People'],
-  ['front', 'People from the front'],
-  ['door', 'By the door, open'],
-  ['outside', 'Outside the door, lower is better'],
+  { part: 'room', seen: 'Room', weight: 'Room' },
+  { part: 'people', seen: 'People', weight: 'People' },
+  { part: 'front', seen: 'People from the front', weight: 'People from the front' },
+  { part: 'door', seen: 'By the door, open', weight: 'By the door, open' },
+  { part: 'outside', seen: 'Outside the door, lower is better', weight: 'Outside the door, penalty' },
 ];
 
 const same = (a, b) => a.x === b.x && a.y === b.y;
@@ -48,7 +59,7 @@ function press(tool, plan, p) {
       return plan.draft.length >= 3 && same(corner, plan.draft[0]) ? { edit: { type: 'close' } } : { edit: { type: 'corner', point: corner } };
     }
     case 'door':
-      return { edit: { type: 'door', at: p } };
+      return { place: { type: 'door', at: p } };
     case 'furniture':
       return { gesture: { tool, from: snap(p), rect: rectBetween(snap(p), snap(p)) } };
     case 'seat':
@@ -109,8 +120,7 @@ function useWidth(ref) {
   return width;
 }
 
-function Plan({ plan, view, tool, selected, onEdit, onSelect, onDelete }) {
-  const canvas = useRef(null);
+function Plan({ ref: canvas, plan, view, tool, selected, onEdit, onPlace, onSelect, onDelete }) {
   const width = useWidth(canvas);
   const theme = useThemeVersion();
   const [gesture, setGesture] = useState(null);
@@ -143,13 +153,14 @@ function Plan({ plan, view, tool, selected, onEdit, onSelect, onDelete }) {
     }
     const started = press(tool, plan, toWorld(e));
     if (started.edit) onEdit(started.edit);
+    if (started.place) onPlace(started.place);
     if (started.gesture) hold(e, started.gesture);
   };
   const onPointerMove = (e) => gesture && setGesture(drag(gesture, toWorld(e)));
   const onPointerUp = () => {
     if (!gesture) return;
     const made = release(gesture);
-    if (made) onEdit(made);
+    if (made) (gesture.tool === 'select' ? onEdit : onPlace)(made);
     setGesture(null);
   };
   const onKeyDown = (e) => {
@@ -159,18 +170,20 @@ function Plan({ plan, view, tool, selected, onEdit, onSelect, onDelete }) {
   };
 
   return (
-    <canvas
-      ref={canvas}
-      aria-label="Room plan"
-      tabIndex={0}
-      className="w-full pixel-panel touch-none select-none [image-rendering:pixelated]"
-      style={{ aspectRatio: `${WORLD.width} / ${WORLD.height}` }}
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp}
-      onPointerCancel={() => setGesture(null)}
-      onKeyDown={onKeyDown}
-    />
+    <div className="pixel-bleed">
+      <canvas
+        ref={canvas}
+        aria-label="Room plan"
+        tabIndex={0}
+        className="block w-full mx-auto pixel-panel touch-none select-none [image-rendering:pixelated]"
+        style={{ aspectRatio: `${WORLD.width} / ${WORLD.height}`, maxWidth: FITS_SCREEN }}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={() => setGesture(null)}
+        onKeyDown={onKeyDown}
+      />
+    </div>
   );
 }
 
@@ -183,8 +196,8 @@ function Score({ result }) {
           <tr><th>Seen</th><th className="text-right">Share</th></tr>
         </thead>
         <tbody>
-          {PARTS.map(([part, label]) => (
-            <tr key={part}><td>{label}</td><td className="text-right pixel-num">{percent(result.parts[part])}</td></tr>
+          {PARTS.map(({ part, seen }) => (
+            <tr key={part}><td>{seen}</td><td className="text-right pixel-num">{percent(result.parts[part])}</td></tr>
           ))}
         </tbody>
       </table>
@@ -192,81 +205,66 @@ function Score({ result }) {
   );
 }
 
-function Item({ name, onRemove, children }) {
+function Slider({ label, limits, value, onChange }) {
+  const gesture = useRef(null);
+  const begin = () => {
+    gesture.current = {};
+  };
   return (
-    <li aria-label={name} className="flex flex-wrap items-center gap-x-4 gap-y-2 p-2">
-      <span className="text-heading">{name}</span>
-      {children}
-      <button className="pixel-button ml-auto" onClick={onRemove}>Remove</button>
-    </li>
+    <label className="flex flex-col justify-between gap-1 min-w-32 flex-1">
+      <span className="label">{label}</span>
+      <input
+        type="range"
+        className="pixel-range"
+        {...limits}
+        value={value}
+        onPointerDown={begin}
+        onKeyDown={begin}
+        onChange={(e) => onChange(Number(e.target.value), gesture.current)}
+      />
+    </label>
   );
 }
 
-function Slider({ label, limits, value, onChange }) {
+function Weights({ weights, onChange }) {
+  const atDefaults = PARTS.every(({ part }) => weights[part] === DEFAULT_WEIGHTS[part]);
   return (
-    <label className="flex flex-col gap-1 min-w-32 flex-1">
-      <span className="label">{label}</span>
-      <input type="range" className="pixel-range" {...limits} value={value} onChange={(e) => onChange(Number(e.target.value))} />
-    </label>
+    <div role="group" aria-label="Weights" className="flex flex-wrap gap-x-4 gap-y-2">
+      {PARTS.map(({ part, weight }) => (
+        <Slider
+          key={part}
+          label={`${weight} ${weights[part].toFixed(2)}`}
+          limits={WEIGHT_LIMITS}
+          value={weights[part]}
+          onChange={(value, gesture) => onChange({ [part]: value }, gesture)}
+        />
+      ))}
+      <button className="pixel-button self-end" disabled={atDefaults} onClick={() => onChange(DEFAULT_WEIGHTS)}>
+        Reset
+      </button>
+    </div>
   );
 }
 
 const metres = (m) => String(Number(m.toFixed(2)));
 
 function SpecSliders({ spec, onChange }) {
-  const set = (key) => (value) => onChange({ [key]: value });
+  const set = (key) => (value, gesture) => onChange({ [key]: value }, gesture);
   return (
     <>
       <Slider label={`Angle ${spec.fovDegrees}°`} limits={SENSOR_LIMITS.fovDegrees} value={spec.fovDegrees} onChange={set('fovDegrees')} />
       <Slider label={`Range ${metres(spec.range)} m`} limits={SENSOR_LIMITS.range} value={spec.range} onChange={set('range')} />
+      <button className="pixel-button self-end" disabled={spec.fovDegrees === FP300.fovDegrees && spec.range === FP300.range} onClick={() => onChange(FP300)}>
+        Reset
+      </button>
     </>
-  );
-}
-
-function Placed({ plan, onEdit }) {
-  const { furniture, door, seats, sensors } = plan;
-  if (!door && !furniture.length && !seats.length && !sensors.length) return <p>Nothing placed yet.</p>;
-  const remove = (kind, index) => () => onEdit({ type: 'remove', kind, index });
-
-  return (
-    <ul className="pixel-panel divide-y-2 divide-border">
-      {door && (
-        <Item name="Door" onRemove={remove('door')}>
-          <button className="pixel-button" onClick={() => onEdit({ type: 'flip hinge' })}>Flip hinge</button>
-          <span className="flex gap-2">
-            {['in', 'out'].map((swing) => (
-              <button key={swing} className="pixel-chip" aria-pressed={door.swing === swing} onClick={() => onEdit({ type: 'swing', swing })}>
-                Swings {swing}
-              </button>
-            ))}
-          </span>
-        </Item>
-      )}
-      {furniture.map((f, index) => (
-        <Item key={`furniture ${index}`} name={`Furniture ${index + 1}`} onRemove={remove('furniture', index)}>
-          <span className="pixel-num">{metres(f.w)} × {metres(f.h)} m</span>
-          <label className="flex items-center gap-2">
-            <input type="checkbox" className="pixel-check" checked={f.tall} onChange={(e) => onEdit({ type: 'tall', index, tall: e.target.checked })} />
-            Tall, blocks sensors
-          </label>
-        </Item>
-      ))}
-      {seats.map((_, index) => (
-        <Item key={`seat ${index}`} name={`Seat ${index + 1}`} onRemove={remove('seat', index)} />
-      ))}
-      {sensors.map((sensor, index) => (
-        <Item key={`sensor ${index}`} name={`Sensor ${index + 1}`} onRemove={remove('sensor', index)}>
-          <SpecSliders spec={sensor} onChange={(spec) => onEdit({ type: 'spec', index, spec })} />
-        </Item>
-      ))}
-    </ul>
   );
 }
 
 const KINDS = { room: 'Room', door: 'Door', furniture: 'Furniture', seat: 'Seat', sensor: 'Sensor' };
 const nameOf = ({ kind, index }) => (index === undefined ? KINDS[kind] : `${KINDS[kind]} ${index + 1}`);
 
-function Selected({ selection, door, furniture, onEdit, onDelete }) {
+function Selected({ selection, door, furniture, sensors, onEdit, onDelete }) {
   const name = nameOf(selection);
   return (
     <div role="group" aria-label={`Selected: ${name}`} className="flex flex-wrap items-center gap-2">
@@ -288,48 +286,195 @@ function Selected({ selection, door, furniture, onEdit, onDelete }) {
           Tall, blocks sensors
         </label>
       )}
+      {selection.kind === 'sensor' && (
+        <SpecSliders spec={sensors[selection.index]} onChange={(spec, gesture) => onEdit({ type: 'spec', index: selection.index, spec }, gesture)} />
+      )}
       {selection.kind !== 'room' && <button className="pixel-button" data-variant="danger" onClick={onDelete}>Delete</button>}
     </div>
   );
 }
 
-/** The plan, loaded once from storage and stored again after each edit. */
+function thumbnailOf({ width, height }, plan, view) {
+  const full = document.createElement('canvas');
+  full.width = width;
+  full.height = height;
+  drawPlan(full, { plan, view, gesture: null, handles: [] });
+  const thumbnail = document.createElement('canvas');
+  thumbnail.width = THUMBNAIL.width;
+  thumbnail.height = THUMBNAIL.height;
+  const context = thumbnail.getContext('2d');
+  // Shrunk without it, a wide screen's canvas loses its one-pixel walls between the samples.
+  context.imageSmoothingQuality = 'high';
+  context.drawImage(full, 0, 0, thumbnail.width, thumbnail.height);
+  return thumbnail.toDataURL('image/png');
+}
+
+function NameField({ name, onRename }) {
+  const [draft, setDraft] = useState(null);
+  const commit = () => {
+    if (draft?.trim()) onRename(draft.trim());
+    setDraft(null);
+  };
+  return (
+    <input
+      type="text"
+      className="pixel-field w-full mt-1"
+      aria-label={`Name of ${name}`}
+      spellCheck={false}
+      autoComplete="off"
+      value={draft ?? name}
+      onFocus={(e) => {
+        setDraft(name);
+        e.target.select();
+      }}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') e.target.blur();
+        if (e.key === 'Escape') {
+          // Flushed so the blur that follows sees no draft to commit.
+          flushSync(() => setDraft(null));
+          e.target.blur();
+        }
+      }}
+    />
+  );
+}
+
+function SavedCard({ saved, onLoad, onRename, onDelete }) {
+  const { name } = saved;
+  return (
+    <div className="relative group">
+      <button className="block w-full cursor-pointer" aria-label={`Load ${name}`} onClick={onLoad}>
+        <img src={saved.thumbnail} alt="" {...THUMBNAIL} className="pixel-panel w-full hover:border-accent [image-rendering:pixelated]" />
+      </button>
+      <button
+        className="pixel-icon-button pixel-panel absolute -top-2 -right-2 w-6 h-6 bg-bg opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
+        data-variant="danger"
+        data-size="sm"
+        aria-label={`Delete ${name}`}
+        onClick={onDelete}
+      >
+        <Icon svg={closeIcon} className="w-3 h-3" />
+      </button>
+      <NameField name={name} onRename={onRename} />
+    </div>
+  );
+}
+
+function Saved({ saved, canSave, onSave, onLoad, onRename, onDelete }) {
+  return (
+    <>
+      <SectionLabel
+        className="mt-6 mb-2"
+        action={
+          <button className="pixel-button" data-variant="primary" disabled={!canSave} onClick={onSave}>
+            Save
+          </button>
+        }
+      >
+        Saved
+      </SectionLabel>
+      <div className="pt-2 pr-2">
+        {saved.length ? (
+          <div className="grid grid-cols-2 gap-2">
+            {saved.map((entry) => (
+              <SavedCard
+                key={entry.id}
+                saved={entry}
+                onLoad={() => onLoad(entry)}
+                onRename={(name) => onRename(entry, name)}
+                onDelete={() => onDelete(entry)}
+              />
+            ))}
+          </div>
+        ) : (
+          <div className="label opacity-50 text-center py-4">No saved plans yet</div>
+        )}
+      </div>
+    </>
+  );
+}
+
+const apply = (history, change) => change(history);
+
 function usePlan() {
   const [stored, store] = useLocalStorage('plan', null, { prefix: PREFIX });
-  const [plan, onEdit] = useReducer(edit, stored, parsePlan);
+  const [history, change] = useReducer(apply, stored, (value) => start(parsePlan(value)));
+  const plan = history.present;
   useEffect(() => store(plan), [plan, store]);
-  return [plan, onEdit];
+  return [history, change];
 }
 
 export function App() {
-  const [plan, onEdit] = usePlan();
+  const [history, change] = usePlan();
+  const [saved, setSaved] = useLocalStorage('saved', [], { prefix: PREFIX, parse: parseSaved });
+  const canvas = useRef(null);
+  const plan = history.present;
+  const onEdit = (action, gesture) => change((h) => record(h, edit(h.present, action), gesture));
   const [tool, setTool] = useState('room');
   const [selection, setSelection] = useState(null);
+  // An index left selected would land on whatever takes that place in the plan stepped to.
+  const step = useCallback((move) => {
+    change(move);
+    setSelection(null);
+  }, [change]);
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'z') return;
+      e.preventDefault();
+      step(e.shiftKey ? redo : undo);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [step]);
   const { room, furniture, door, seats, sensors } = plan;
 
   const samples = useMemo(() => room && sampleScene({ room, furniture, door, seats }), [room, furniture, door, seats]);
-  const view = useMemo(() => samples && { samples, flags: seenByAny(room, samples, sensors) }, [room, samples, sensors]);
-  const result = view && score(view.samples, view.flags);
+  const view = useMemo(() => {
+    if (!samples) return null;
+    const flags = seenByAny(room, samples, sensors);
+    return { samples, flags, hidden: hiddenByDoor(room, samples, flags, sensors) };
+  }, [room, samples, sensors]);
+  const result = view && score(view.samples, view.flags, plan.weights);
+
+  const choose = (id) => {
+    setTool(id);
+    setSelection(null);
+  };
 
   // Keyed on whether there is a room and a draft, not on the room itself, which a moved corner replaces.
   const drafting = plan.draft.length > 0;
   const hasRoom = room !== null;
   useEffect(() => {
-    if (!drafting) setTool(hasRoom ? 'furniture' : 'room');
+    if (!drafting || !hasRoom) choose(hasRoom ? 'select' : 'room');
   }, [drafting, hasRoom]);
 
-  const selected = tool === 'select' ? current(plan, selection) : null;
-  const choose = (id) => {
-    setTool(id);
-    setSelection(null);
+  const place = (action) => {
+    if (edit(plan, action) !== plan) choose('select');
+    onEdit(action);
   };
+
+  const selected = tool === 'select' ? current(plan, selection) : null;
   const deleteSelected = () => {
     if (!selected || selected.kind === 'room') return;
     onEdit({ type: 'remove', ...selected });
     setSelection(null);
   };
 
-  const find = (search) => () => onEdit({ type: 'found', sensors: search({ room, furniture, door, seats }, plan.searchWith).sensors });
+  const save = () =>
+    setSaved((list) => [
+      ...list,
+      { id: crypto.randomUUID(), name: nextName(list.map(({ name }) => name)), plan, thumbnail: thumbnailOf(canvas.current, plan, view) },
+    ]);
+  const load = (entry) => {
+    onEdit({ type: 'load', plan: entry.plan });
+    setSelection(null);
+  };
+  const rename = ({ id }, name) => setSaved((list) => list.map((entry) => (entry.id === id ? { ...entry, name } : entry)));
+  const unsave = ({ id }) => setSaved((list) => list.filter((entry) => entry.id !== id));
+
+  const find = (search) => () => onEdit({ type: 'found', sensors: search({ room, furniture, door, seats }, plan.searchWith, plan.weights).sensors });
 
   return (
     <main className="flex flex-col gap-2">
@@ -343,16 +488,21 @@ export function App() {
           </button>
         ))}
         {tool === 'room' && plan.draft.length >= 3 && <button className="pixel-button" onClick={() => onEdit({ type: 'close' })}>Close room</button>}
+        <button className="pixel-button" disabled={history.past.length === 0} onClick={() => step(undo)}>Undo</button>
+        <button className="pixel-button" disabled={history.future.length === 0} onClick={() => step(redo)}>Redo</button>
         <button className="pixel-button" data-variant="danger" onClick={() => onEdit({ type: 'clear' })}>Clear</button>
       </div>
-      <p className="label">{TOOLS.find(({ id }) => id === tool).hint}</p>
-      <Plan plan={plan} view={view} tool={tool} selected={selected} onEdit={onEdit} onSelect={setSelection} onDelete={deleteSelected} />
-      {selected && <Selected selection={selected} door={door} furniture={furniture} onEdit={onEdit} onDelete={deleteSelected} />}
+      {tool === 'select' && (
+        <div className="min-h-[28px]">
+          {selected && <Selected selection={selected} door={door} furniture={furniture} sensors={sensors} onEdit={onEdit} onDelete={deleteSelected} />}
+        </div>
+      )}
+      <Plan ref={canvas} plan={plan} view={view} tool={tool} selected={selected} onEdit={onEdit} onPlace={place} onSelect={setSelection} onDelete={deleteSelected} />
 
       <SectionLabel className="mt-6">Find sensors</SectionLabel>
       <p>Search the walls for where sensors with this viewing angle and range see the most, and replace the sensors placed with them.</p>
       <div role="group" aria-label="Search with" className="flex flex-wrap gap-x-4 gap-y-2">
-        <SpecSliders spec={plan.searchWith} onChange={(spec) => onEdit({ type: 'search with', spec })} />
+        <SpecSliders spec={plan.searchWith} onChange={(spec, gesture) => onEdit({ type: 'search with', spec }, gesture)} />
       </div>
       <div className="flex flex-wrap gap-2">
         <button className="pixel-button" data-variant="primary" disabled={!room} onClick={find(bestSingle)}>Find 1 sensor</button>
@@ -361,9 +511,9 @@ export function App() {
 
       <SectionLabel className="mt-6">Score</SectionLabel>
       {result ? <Score result={result} /> : <p>Close a room to score it.</p>}
+      <Weights weights={plan.weights} onChange={(weights, gesture) => onEdit({ type: 'weights', weights }, gesture)} />
 
-      <SectionLabel className="mt-6">Placed</SectionLabel>
-      <Placed plan={plan} onEdit={onEdit} />
+      <Saved saved={saved} canSave={room !== null} onSave={save} onLoad={load} onRename={rename} onDelete={unsave} />
     </main>
   );
 }

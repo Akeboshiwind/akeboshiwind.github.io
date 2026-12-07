@@ -1,5 +1,5 @@
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
-import { render, screen, cleanup, fireEvent, within } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, within, act } from '@testing-library/react';
 import { App } from './app.jsx';
 import { WORLD } from './canvas.js';
 
@@ -13,6 +13,8 @@ beforeEach(() => {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(fakeContext);
   vi.spyOn(HTMLCanvasElement.prototype, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: WORLD.width * PX, height: WORLD.height * PX });
   HTMLCanvasElement.prototype.setPointerCapture = noop;
+  let pictures = 0;
+  vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockImplementation(() => `data:image/png;base64,${++pictures}`);
 });
 
 afterEach(() => {
@@ -36,13 +38,59 @@ const placeSensor = (canvas) => {
   fireEvent.pointerMove(canvas, at(3, 3));
   fireEvent.pointerUp(canvas, at(3, 3));
 };
+const planBox = () => screen.getByLabelText('Room plan').closest('.pixel-bleed');
 const total = () => screen.getByText('Score').closest('h2').nextElementSibling.textContent;
+const stored = () => JSON.parse(localStorage.getItem('room-sensors_plan'));
 
 describe('Room Sensors', () => {
   test('asks for a room before anything can go in it', () => {
     render(<App />);
     expect(screen.getByText('Close a room to score it.')).toBeTruthy();
     ['Furniture', 'Door', 'Seat', 'Sensor'].forEach((tool) => expect(screen.getByRole('button', { name: tool }).disabled).toBe(true));
+  });
+
+  test('the plan sits right under the tools, with no instructions between them, whichever drawing tool is chosen', () => {
+    render(<App />);
+    drawSquareRoom();
+    ['Room', 'Furniture', 'Door', 'Seat', 'Sensor'].forEach((tool) => {
+      const button = screen.getByRole('button', { name: tool });
+      fireEvent.click(button);
+      expect(button.parentElement.nextElementSibling).toBe(planBox());
+    });
+  });
+
+  test('under Select, what is selected sits between the tools and the plan, in a row kept while nothing is', () => {
+    render(<App />);
+    const canvas = drawSquareRoom();
+    const button = screen.getByRole('button', { name: 'Select' });
+    fireEvent.click(button);
+    const row = button.parentElement.nextElementSibling;
+    expect(row.nextElementSibling).toBe(planBox());
+    expect(row.textContent).toBe('');
+    click(canvas, 5, 3);
+    expect(button.parentElement.nextElementSibling).toBe(row);
+    expect(within(row).getByRole('group').getAttribute('aria-label')).toBe('Selected: Room');
+  });
+
+  test('the score is followed by its weights and then the saved plans, with no list of what is placed: the plan is where it is picked and changed', () => {
+    render(<App />);
+    placeSensor(drawSquareRoom());
+    expect(screen.queryByText('Placed')).toBeNull();
+    expect(screen.queryByRole('list')).toBeNull();
+    const heading = screen.getByText('Score').closest('h2');
+    const page = [...heading.parentElement.children];
+    const saved = screen.getByText('Saved').closest('h2');
+    expect(page.slice(page.indexOf(heading) + 1, page.indexOf(saved))).toEqual([
+      heading.nextElementSibling,
+      screen.getByRole('table'),
+      screen.getByRole('group', { name: 'Weights' }),
+    ]);
+  });
+
+  test('the plan is wider than the text column, but never taller than the screen', () => {
+    render(<App />);
+    expect(planBox()).toBeTruthy();
+    expect(screen.getByLabelText('Room plan').style.maxWidth).toBe(`calc((100svh - 4rem) * ${WORLD.width / WORLD.height})`);
   });
 
   test('clicking back on the first corner closes the room, which no sensor yet sees', () => {
@@ -52,36 +100,92 @@ describe('Room Sensors', () => {
     expect(total()).toBe('0%');
   });
 
-  describe('once the room closes, the next click furnishes it rather than starting another', () => {
+  describe('drawing anything returns to Select', () => {
     const pressed = (name) => screen.getByRole('button', { name }).getAttribute('aria-pressed');
+    const choose = (name) => fireEvent.click(screen.getByRole('button', { name }));
+    const dragOn = (canvas, from, to) => {
+      fireEvent.pointerDown(canvas, at(...from));
+      fireEvent.pointerMove(canvas, at(...to));
+      fireEvent.pointerUp(canvas, at(...to));
+    };
 
-    test('closed by clicking the first corner', () => {
+    test('a room, closed by clicking the first corner', () => {
       render(<App />);
       drawSquareRoom();
-      expect([pressed('Room'), pressed('Furniture')]).toEqual(['false', 'true']);
+      expect([pressed('Room'), pressed('Select')]).toEqual(['false', 'true']);
     });
 
-    test('closed with Close room', () => {
+    test('a room, closed with Close room', () => {
       render(<App />);
       const canvas = screen.getByLabelText('Room plan');
       [[1, 1], [5, 1], [5, 5]].forEach(([x, y]) => click(canvas, x, y));
+      expect(pressed('Room')).toBe('true');
       fireEvent.click(screen.getByRole('button', { name: 'Close room' }));
-      expect([pressed('Room'), pressed('Furniture')]).toEqual(['false', 'true']);
+      expect([pressed('Room'), pressed('Select')]).toEqual(['false', 'true']);
     });
 
-    test('closed in place of another', () => {
+    test('a room, closed in place of another', () => {
       render(<App />);
       drawSquareRoom();
-      fireEvent.click(screen.getByRole('button', { name: 'Room' }));
+      choose('Room');
       drawSquareRoom();
-      expect([pressed('Room'), pressed('Furniture')]).toEqual(['false', 'true']);
+      expect([pressed('Room'), pressed('Select')]).toEqual(['false', 'true']);
     });
 
-    test('until it is cleared', () => {
+    test('a room, closed after Clear, with nothing selected', () => {
+      render(<App />);
+      const canvas = drawSquareRoom();
+      click(canvas, 5, 3);
+      expect(screen.getByRole('group', { name: 'Selected: Room' })).toBeTruthy();
+      choose('Clear');
+      drawSquareRoom();
+      expect(pressed('Select')).toBe('true');
+      expect(screen.queryByRole('group', { name: /^Selected/ })).toBeNull();
+    });
+
+    test('but with no room, Room stays the tool', () => {
       render(<App />);
       drawSquareRoom();
-      fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
-      expect([pressed('Room'), pressed('Furniture')]).toEqual(['true', 'false']);
+      choose('Clear');
+      expect([pressed('Room'), pressed('Select')]).toEqual(['true', 'false']);
+    });
+
+    test.each([
+      ['furniture', 'Furniture', (canvas) => dragOn(canvas, [2, 2], [3, 3]), () => stored().furniture],
+      ['a door', 'Door', (canvas) => click(canvas, 3, 5), () => [stored().door]],
+      ['a seat', 'Seat', (canvas) => click(canvas, 3, 3), () => stored().seats],
+      ['a sensor', 'Sensor', (canvas) => dragOn(canvas, [3, 1], [3, 3]), () => stored().sensors],
+    ])('%s, placed', (_, tool, draw, placed) => {
+      render(<App />);
+      const canvas = drawSquareRoom();
+      choose(tool);
+      draw(canvas);
+      expect(placed()).toHaveLength(1);
+      expect([pressed(tool), pressed('Select')]).toEqual(['false', 'true']);
+      expect(screen.queryByRole('group', { name: /^Selected/ })).toBeNull();
+    });
+
+    test.each([
+      ['furniture smaller than the grid', 'Furniture', (canvas) => dragOn(canvas, [2, 2], [2.1, 2.1])],
+      ['a seat outside the room', 'Seat', (canvas) => click(canvas, 7, 3)],
+    ])('but not %s, which places nothing', (_, tool, draw) => {
+      render(<App />);
+      const canvas = drawSquareRoom();
+      choose(tool);
+      const before = stored();
+      draw(canvas);
+      expect(stored()).toEqual(before);
+      expect(pressed(tool)).toBe('true');
+    });
+
+    test('but not a door on a wall too short for it, which places nothing', () => {
+      render(<App />);
+      const canvas = screen.getByLabelText('Room plan');
+      [[1, 1], [5, 1], [5, 1.5], [1, 1.5], [1, 1]].forEach(([x, y]) => click(canvas, x, y));
+      choose('Door');
+      click(canvas, 5.1, 1.25);
+      expect(stored().door).toBeNull();
+      expect(pressed('Door')).toBe('true');
     });
   });
 
@@ -94,9 +198,38 @@ describe('Room Sensors', () => {
     expect(roomRow.textContent).not.toContain('0%');
   });
 
-  describe('finding sensors', () => {
-    const sensorsListed = () => screen.queryAllByRole('listitem', { name: /^Sensor / }).length;
+  describe('weighting the score', () => {
+    const weights = () => within(screen.getByRole('group', { name: 'Weights' }));
 
+    test('a slider per part, labelled with its weight, changes the total', () => {
+      render(<App />);
+      placeSensor(drawSquareRoom());
+      const before = total();
+      const room = weights().getByRole('slider', { name: 'Room 0.30' });
+      ['People 0.25', 'People from the front 0.20', 'By the door, open 0.15', 'Outside the door, penalty 0.30'].forEach((name) =>
+        expect(weights().getByRole('slider', { name })).toBeTruthy(),
+      );
+      expect(screen.getByRole('cell', { name: 'Outside the door, lower is better' })).toBeTruthy();
+      fireEvent.change(room, { target: { value: '0' } });
+      expect(stored().weights.room).toBe(0);
+      expect(weights().getByRole('slider', { name: 'Room 0.00' })).toBe(room);
+      expect(total()).not.toBe(before);
+    });
+
+    test('resets to the default weights', () => {
+      render(<App />);
+      drawSquareRoom();
+      const reset = weights().getByRole('button', { name: 'Reset' });
+      expect(reset.disabled).toBe(true);
+      fireEvent.change(weights().getByRole('slider', { name: /^People 0/ }), { target: { value: '0.6' } });
+      fireEvent.change(weights().getByRole('slider', { name: /^Outside/ }), { target: { value: '1' } });
+      fireEvent.click(reset);
+      expect(stored().weights).toEqual({ room: 0.3, people: 0.25, front: 0.2, door: 0.15, outside: 0.3 });
+      expect(reset.disabled).toBe(true);
+    });
+  });
+
+  describe('finding sensors', () => {
     test('waits for a room', () => {
       render(<App />);
       ['Find 1 sensor', 'Find 2 sensors'].forEach((name) => expect(screen.getByRole('button', { name }).disabled).toBe(true));
@@ -110,7 +243,7 @@ describe('Room Sensors', () => {
       placeSensor(drawSquareRoom());
       const placedByHand = total();
       fireEvent.click(screen.getByRole('button', { name }));
-      expect(sensorsListed()).toBe(count);
+      expect(stored().sensors).toHaveLength(count);
       expect(Number.parseInt(total())).toBeGreaterThanOrEqual(Number.parseInt(placedByHand));
     });
 
@@ -124,58 +257,19 @@ describe('Room Sensors', () => {
       fireEvent.change(angle, { target: { value: '60' } });
       fireEvent.change(range, { target: { value: '3' } });
       fireEvent.click(screen.getByRole('button', { name: 'Find 1 sensor' }));
-      const found = within(screen.getByRole('listitem', { name: 'Sensor 1' }));
-      expect([found.getByRole('slider', { name: /Angle/ }).value, found.getByRole('slider', { name: /Range/ }).value]).toEqual(['60', '3']);
-    });
-  });
-
-  describe('what is placed', () => {
-    const item = (name) => screen.getByRole('listitem', { name });
-
-    test('furniture is short until ticked tall', () => {
-      render(<App />);
-      const canvas = drawSquareRoom();
-      fireEvent.click(screen.getByRole('button', { name: 'Furniture' }));
-      fireEvent.pointerDown(canvas, at(2, 2));
-      fireEvent.pointerMove(canvas, at(3, 3));
-      fireEvent.pointerUp(canvas, at(3, 3));
-      const tall = within(item('Furniture 1')).getByRole('checkbox', { name: /Tall/ });
-      expect(tall.checked).toBe(false);
-      fireEvent.click(tall);
-      expect(tall.checked).toBe(true);
+      expect(stored().sensors.map(({ fovDegrees, range }) => [fovDegrees, range])).toEqual([[60, 3]]);
     });
 
-    test('the door swings in until told to swing out', () => {
+    test('resets the angle and range set beside the buttons to an FP300', () => {
       render(<App />);
-      const canvas = drawSquareRoom();
-      fireEvent.click(screen.getByRole('button', { name: 'Door' }));
-      click(canvas, 3, 1);
-      const door = within(item('Door'));
-      expect(door.getByRole('button', { name: 'Swings in' }).getAttribute('aria-pressed')).toBe('true');
-      fireEvent.click(door.getByRole('button', { name: 'Swings out' }));
-      expect(door.getByRole('button', { name: 'Swings out' }).getAttribute('aria-pressed')).toBe('true');
-      expect(door.getByRole('button', { name: 'Flip hinge' })).toBeTruthy();
-    });
-
-    test('a sensor is an FP300 until its angle and range are changed', () => {
-      render(<App />);
-      placeSensor(drawSquareRoom());
-      const sensor = within(item('Sensor 1'));
-      const angle = sensor.getByRole('slider', { name: /Angle/ });
-      const range = sensor.getByRole('slider', { name: /Range/ });
-      expect([angle.value, range.value]).toEqual(['120', '6']);
-      const before = total();
-      fireEvent.change(range, { target: { value: '1' } });
-      expect(sensor.getByText('Range 1 m')).toBeTruthy();
-      expect(total()).not.toBe(before);
-    });
-
-    test('removing the only sensor leaves nothing seen', () => {
-      render(<App />);
-      placeSensor(drawSquareRoom());
-      fireEvent.click(within(item('Sensor 1')).getByRole('button', { name: 'Remove' }));
-      expect(screen.queryByRole('listitem', { name: 'Sensor 1' })).toBeNull();
-      expect(total()).toBe('0%');
+      const search = within(screen.getByRole('group', { name: 'Search with' }));
+      const reset = search.getByRole('button', { name: 'Reset' });
+      expect(reset.disabled).toBe(true);
+      fireEvent.change(search.getByRole('slider', { name: /Angle/ }), { target: { value: '60' } });
+      fireEvent.change(search.getByRole('slider', { name: /Range/ }), { target: { value: '3' } });
+      fireEvent.click(reset);
+      expect(stored().searchWith).toEqual({ fovDegrees: 120, range: 6 });
+      expect(reset.disabled).toBe(true);
     });
   });
 
@@ -225,7 +319,8 @@ describe('Room Sensors', () => {
       choose('Select');
       click(canvas, 3, 1);
       del();
-      expect(screen.queryByRole('listitem', { name: 'Sensor 1' })).toBeNull();
+      expect(stored().sensors).toEqual([]);
+      expect(total()).toBe('0%');
       expect(selected()).toBeNull();
     });
 
@@ -245,12 +340,14 @@ describe('Room Sensors', () => {
       placeDoor(canvas);
       choose('Select');
       click(canvas, 3, 5);
-      const door = within(screen.getByRole('listitem', { name: 'Door' }));
+      const hung = () => [stored().door.hinge, stored().door.swing];
+      expect(hung()).toEqual(['start', 'in']);
       fireEvent.click(within(selected()).getByRole('button', { name: 'Flip swing' }));
-      expect(door.getByRole('button', { name: 'Swings out' }).getAttribute('aria-pressed')).toBe('true');
+      expect(hung()).toEqual(['start', 'out']);
       fireEvent.click(within(selected()).getByRole('button', { name: 'Flip swing' }));
-      expect(door.getByRole('button', { name: 'Swings in' }).getAttribute('aria-pressed')).toBe('true');
-      expect(within(selected()).getByRole('button', { name: 'Flip hinge' })).toBeTruthy();
+      expect(hung()).toEqual(['start', 'in']);
+      fireEvent.click(within(selected()).getByRole('button', { name: 'Flip hinge' }));
+      expect(hung()).toEqual(['end', 'in']);
     });
 
     test('makes selected furniture tall, or short again', () => {
@@ -263,20 +360,60 @@ describe('Room Sensors', () => {
       choose('Select');
       click(canvas, 2.5, 2.5);
       const tall = within(selected()).getByRole('checkbox', { name: 'Tall, blocks sensors' });
-      const placed = within(screen.getByRole('listitem', { name: 'Furniture 1' })).getByRole('checkbox', { name: /Tall/ });
+      const placed = () => stored().furniture[0].tall;
+      expect([tall.checked, placed()]).toEqual([false, false]);
       fireEvent.click(tall);
-      expect([tall.checked, placed.checked]).toEqual([true, true]);
+      expect([tall.checked, placed()]).toEqual([true, true]);
       fireEvent.click(tall);
-      expect([tall.checked, placed.checked]).toEqual([false, false]);
+      expect([tall.checked, placed()]).toEqual([false, false]);
+    });
+
+    test("changes a selected sensor's angle and range, an FP300's until then", () => {
+      render(<App />);
+      const canvas = drawSquareRoom();
+      placeSensor(canvas);
+      choose('Select');
+      click(canvas, 3, 1);
+      const sensor = within(selected());
+      const angle = sensor.getByRole('slider', { name: /Angle/ });
+      const range = sensor.getByRole('slider', { name: /Range/ });
+      expect([angle.value, range.value]).toEqual(['120', '6']);
+      const before = total();
+      fireEvent.change(angle, { target: { value: '60' } });
+      fireEvent.change(range, { target: { value: '1' } });
+      expect(sensor.getByText('Angle 60°')).toBeTruthy();
+      expect(sensor.getByText('Range 1 m')).toBeTruthy();
+      expect([stored().sensors[0].fovDegrees, stored().sensors[0].range]).toEqual([60, 1]);
+      expect(total()).not.toBe(before);
+    });
+
+    test("resets a selected sensor's angle and range to an FP300's", () => {
+      render(<App />);
+      const canvas = drawSquareRoom();
+      placeSensor(canvas);
+      choose('Select');
+      click(canvas, 3, 1);
+      const sensor = within(selected());
+      const reset = sensor.getByRole('button', { name: 'Reset' });
+      expect(reset.disabled).toBe(true);
+      fireEvent.change(sensor.getByRole('slider', { name: /Angle/ }), { target: { value: '60' } });
+      fireEvent.click(reset);
+      expect([stored().sensors[0].fovDegrees, stored().sensors[0].range]).toEqual([120, 6]);
+      expect(reset.disabled).toBe(true);
     });
 
     test('lets go of what is removed some other way', () => {
       render(<App />);
       const canvas = drawSquareRoom();
       placeSensor(canvas);
+      choose('Sensor');
+      fireEvent.pointerDown(canvas, at(1, 3));
+      fireEvent.pointerMove(canvas, at(3, 3));
+      fireEvent.pointerUp(canvas, at(3, 3));
       choose('Select');
-      click(canvas, 3, 1);
-      fireEvent.click(within(screen.getByRole('listitem', { name: 'Sensor 1' })).getByRole('button', { name: 'Remove' }));
+      click(canvas, 1, 3);
+      expect(selected().getAttribute('aria-label')).toBe('Selected: Sensor 2');
+      choose('Find 1 sensor');
       expect(selected()).toBeNull();
     });
 
@@ -294,7 +431,10 @@ describe('Room Sensors', () => {
 
   describe('dragging on the plan', () => {
     const choose = (name) => fireEvent.click(screen.getByRole('button', { name }));
-    const size = () => within(screen.getByRole('listitem', { name: 'Furniture 1' })).getByText(/ m$/).textContent;
+    const size = () => {
+      const { w, h } = stored().furniture[0];
+      return [w, h];
+    };
     const selected = () => screen.queryByRole('group', { name: /^Selected/ })?.getAttribute('aria-label');
     const furnish = () => {
       const canvas = drawSquareRoom();
@@ -312,7 +452,7 @@ describe('Room Sensors', () => {
       fireEvent.pointerDown(canvas, at(2.5, 2.5));
       fireEvent.pointerMove(canvas, at(3.5, 3));
       fireEvent.pointerUp(canvas, at(3.5, 3));
-      expect(size()).toBe('1 × 1 m');
+      expect(size()).toEqual([1, 1]);
       click(canvas, 2.2, 2.2);
       expect(selected()).toBeUndefined();
       click(canvas, 3.8, 3.3);
@@ -326,22 +466,20 @@ describe('Room Sensors', () => {
       fireEvent.pointerDown(canvas, at(3, 3));
       fireEvent.pointerMove(canvas, at(4, 3.5));
       fireEvent.pointerUp(canvas, at(4, 3.5));
-      expect(size()).toBe('2 × 1.5 m');
+      expect(size()).toEqual([2, 1.5]);
     });
 
     test('changes the plan once, on letting go', () => {
       render(<App />);
       const canvas = furnish();
-      const stored = () => Object.values(localStorage)[0];
       const before = stored();
       click(canvas, 2.5, 2.5);
       fireEvent.pointerDown(canvas, at(3, 3));
       fireEvent.pointerMove(canvas, at(4, 3.5));
       fireEvent.pointerMove(canvas, at(4.5, 4));
-      expect(size()).toBe('1 × 1 m');
-      expect(stored()).toBe(before);
+      expect(stored()).toEqual(before);
       fireEvent.pointerUp(canvas, at(4.5, 4));
-      expect(size()).toBe('2.5 × 2 m');
+      expect(size()).toEqual([2.5, 2]);
     });
 
     const seat = () => {
@@ -438,6 +576,108 @@ describe('Room Sensors', () => {
     });
   });
 
+  describe('undoing and redoing', () => {
+    const button = (name) => screen.getByRole('button', { name });
+    const choose = (name) => fireEvent.click(button(name));
+    const selected = () => screen.queryByRole('group', { name: /^Selected/ })?.getAttribute('aria-label');
+    const weight = () => within(screen.getByRole('group', { name: 'Weights' })).getByRole('slider', { name: /^Room/ });
+
+    test('sit in the tools, with nothing to undo or redo at first', () => {
+      render(<App />);
+      expect(button('Undo').parentElement).toBe(button('Room').parentElement);
+      expect([button('Undo').disabled, button('Redo').disabled]).toEqual([true, true]);
+    });
+
+    test('undoes each edit in turn, Clear among them, and redoes them', () => {
+      render(<App />);
+      placeSensor(drawSquareRoom());
+      choose('Clear');
+      choose('Undo');
+      expect(stored().sensors).toHaveLength(1);
+      choose('Undo');
+      expect(stored().sensors).toEqual([]);
+      expect(stored().room).not.toBeNull();
+      choose('Redo');
+      expect(stored().sensors).toHaveLength(1);
+      choose('Redo');
+      expect(stored().room).toBeNull();
+      expect(button('Redo').disabled).toBe(true);
+    });
+
+    test('an edit after an undo leaves nothing to redo', () => {
+      render(<App />);
+      const canvas = drawSquareRoom();
+      placeSensor(canvas);
+      choose('Undo');
+      expect(button('Redo').disabled).toBe(false);
+      placeSensor(canvas);
+      expect(button('Redo').disabled).toBe(true);
+    });
+
+    test('an edit that changes nothing leaves nothing to undo', () => {
+      render(<App />);
+      choose('Clear');
+      expect(button('Undo').disabled).toBe(true);
+    });
+
+    test('a slider dragged is undone in one step', () => {
+      render(<App />);
+      drawSquareRoom();
+      fireEvent.pointerDown(weight());
+      ['0.5', '0.7', '0.9'].forEach((value) => fireEvent.change(weight(), { target: { value } }));
+      fireEvent.pointerDown(weight());
+      fireEvent.change(weight(), { target: { value: '1' } });
+      choose('Undo');
+      expect(stored().weights.room).toBe(0.9);
+      choose('Undo');
+      expect(stored().weights.room).toBe(0.3);
+      expect(stored().room).not.toBeNull();
+    });
+
+    test('with Cmd or Ctrl+Z, and Shift to redo', () => {
+      render(<App />);
+      drawSquareRoom();
+      fireEvent.keyDown(window, { key: 'z', metaKey: true });
+      expect(stored().room).toBeNull();
+      fireEvent.keyDown(window, { key: 'Z', ctrlKey: true, shiftKey: true });
+      expect(stored().room).not.toBeNull();
+    });
+
+    test('lets go of a selection the undo removes', () => {
+      render(<App />);
+      const canvas = drawSquareRoom();
+      placeSensor(canvas);
+      choose('Select');
+      click(canvas, 3, 1);
+      expect(selected()).toBe('Selected: Sensor 1');
+      choose('Undo');
+      expect(selected()).toBeUndefined();
+    });
+
+    test('lets go of any selection, so it never lands on what takes its place', () => {
+      render(<App />);
+      const canvas = drawSquareRoom();
+      placeSensor(canvas);
+      choose('Select');
+      click(canvas, 3, 1);
+      choose('Undo');
+      choose('Redo');
+      expect(selected()).toBeUndefined();
+      click(canvas, 3, 1);
+      fireEvent.keyDown(window, { key: 'z', metaKey: true });
+      fireEvent.keyDown(window, { key: 'z', metaKey: true, shiftKey: true });
+      expect(selected()).toBeUndefined();
+    });
+
+    test('back to drawing a room once closing it is undone', () => {
+      render(<App />);
+      drawSquareRoom();
+      choose('Undo');
+      expect(stored().draft).toHaveLength(4);
+      expect(button('Room').getAttribute('aria-pressed')).toBe('true');
+    });
+  });
+
   describe('the plan is kept between visits', () => {
     test('as it was left', () => {
       render(<App />);
@@ -445,19 +685,182 @@ describe('Room Sensors', () => {
       const left = total();
       cleanup();
       render(<App />);
-      expect(screen.getByRole('listitem', { name: 'Sensor 1' })).toBeTruthy();
       expect(total()).toBe(left);
+      fireEvent.click(screen.getByRole('button', { name: 'Select' }));
+      click(screen.getByLabelText('Room plan'), 3, 1);
+      expect(screen.getByRole('group', { name: 'Selected: Sensor 1' })).toBeTruthy();
     });
 
     test('unless what was stored is no longer a plan', () => {
       render(<App />);
       drawSquareRoom();
-      const stored = Object.keys(localStorage);
-      expect(stored).toHaveLength(1);
-      localStorage.setItem(stored[0], JSON.stringify({ room: 'square' }));
+      localStorage.setItem('room-sensors_plan', JSON.stringify({ room: 'square' }));
       cleanup();
       render(<App />);
       expect(screen.getByText('Close a room to score it.')).toBeTruthy();
+    });
+  });
+
+  describe('saving plans', () => {
+    const button = (name) => screen.getByRole('button', { name });
+    const cards = () => screen.queryAllByRole('button', { name: /^Load / });
+    const storedSaves = () => JSON.parse(localStorage.getItem('room-sensors_saved'));
+
+    test('none at first, and nothing to save until there is a room', () => {
+      render(<App />);
+      expect(screen.getByText('No saved plans yet')).toBeTruthy();
+      expect(button('Save').disabled).toBe(true);
+    });
+
+    test('saves the plan with a picture of it, newest last', () => {
+      render(<App />);
+      const canvas = drawSquareRoom();
+      fireEvent.click(button('Save'));
+      placeSensor(canvas);
+      fireEvent.click(button('Save'));
+      expect(screen.queryByText('No saved plans yet')).toBeNull();
+      expect(cards().map((card) => card.querySelector('img').getAttribute('src'))).toEqual(['data:image/png;base64,1', 'data:image/png;base64,2']);
+      expect(storedSaves().map((saved) => saved.plan.sensors.length)).toEqual([0, 1]);
+    });
+
+    test('loads a saved plan in place of the plan, undone in one step', () => {
+      render(<App />);
+      drawSquareRoom();
+      fireEvent.click(button('Save'));
+      fireEvent.click(button('Clear'));
+      fireEvent.click(button('Load Room 1'));
+      expect(stored().room).not.toBeNull();
+      expect(total()).toBe('0%');
+      fireEvent.click(button('Undo'));
+      expect(stored().room).toBeNull();
+      expect(cards()).toHaveLength(1);
+    });
+
+    test('lets go of what was selected on loading a saved plan, as it may have its own item in that place', () => {
+      render(<App />);
+      const canvas = drawSquareRoom();
+      placeSensor(canvas);
+      fireEvent.click(button('Sensor'));
+      fireEvent.pointerDown(canvas, at(1, 3));
+      fireEvent.pointerMove(canvas, at(3, 3));
+      fireEvent.pointerUp(canvas, at(3, 3));
+      fireEvent.click(button('Save'));
+      fireEvent.click(button('Select'));
+      click(canvas, 1, 3);
+      expect(screen.getByRole('group', { name: 'Selected: Sensor 2' })).toBeTruthy();
+      fireEvent.click(button('Load Room 1'));
+      expect(screen.queryByRole('group', { name: /^Selected/ })).toBeNull();
+    });
+
+    test('pictures the plan itself, not the canvas with the handles of what is selected', () => {
+      const copied = [];
+      HTMLCanvasElement.prototype.getContext.mockReturnValue(
+        new Proxy(fakeContext, { get: (context, key) => (key === 'drawImage' ? (source) => copied.push(source) : context[key]) }),
+      );
+      render(<App />);
+      const canvas = drawSquareRoom();
+      fireEvent.click(button('Select'));
+      click(canvas, 5, 3);
+      fireEvent.click(button('Save'));
+      expect(copied).toHaveLength(1);
+      expect(copied[0]).not.toBe(canvas);
+    });
+
+    test('deletes a saved plan, leaving the plan and the other saves', () => {
+      render(<App />);
+      const canvas = drawSquareRoom();
+      fireEvent.click(button('Save'));
+      placeSensor(canvas);
+      fireEvent.click(button('Save'));
+      fireEvent.click(button('Delete Room 1'));
+      expect(storedSaves().map((saved) => saved.plan.sensors.length)).toEqual([1]);
+      expect(stored().sensors).toHaveLength(1);
+      expect(button('Undo').disabled).toBe(false);
+      fireEvent.click(button('Undo'));
+      expect(cards()).toHaveLength(1);
+    });
+
+    test('are named after the next unused room number, each card loading by its name', () => {
+      render(<App />);
+      const canvas = drawSquareRoom();
+      fireEvent.click(button('Save'));
+      placeSensor(canvas);
+      fireEvent.click(button('Save'));
+      expect(cards().map((card) => card.getAttribute('aria-label'))).toEqual(['Load Room 1', 'Load Room 2']);
+      fireEvent.click(button('Delete Room 1'));
+      fireEvent.click(button('Save'));
+      expect(storedSaves().map((saved) => saved.name)).toEqual(['Room 2', 'Room 1']);
+    });
+
+    describe('renaming a saved plan', () => {
+      const nameField = (name) => screen.getByRole('textbox', { name: `Name of ${name}` });
+      const saveOne = () => {
+        render(<App />);
+        drawSquareRoom();
+        fireEvent.click(button('Save'));
+      };
+
+      test('takes the name typed in place under its card', () => {
+        saveOne();
+        const field = nameField('Room 1');
+        act(() => field.focus());
+        fireEvent.change(field, { target: { value: 'Lounge' } });
+        fireEvent.keyDown(field, { key: 'Enter' });
+        expect(document.activeElement).not.toBe(field);
+        expect(button('Load Lounge')).toBeTruthy();
+        expect(nameField('Lounge').value).toBe('Lounge');
+        expect(storedSaves().map((saved) => saved.name)).toEqual(['Lounge']);
+      });
+
+      test('is not an edit to the plan, so Undo steps back through the plan and leaves the name', () => {
+        saveOne();
+        const field = nameField('Room 1');
+        fireEvent.change(field, { target: { value: 'Lounge' } });
+        fireEvent.blur(field);
+        fireEvent.click(button('Undo'));
+        expect(stored().room).toBeNull();
+        expect(storedSaves().map((saved) => saved.name)).toEqual(['Lounge']);
+      });
+
+      test.each([
+        ['Escape is pressed', (field) => fireEvent.keyDown(field, { key: 'Escape' })],
+        ['the name is left blank', (field) => fireEvent.change(field, { target: { value: '  ' } })],
+      ])('keeps its name where %s', (_, abandon) => {
+        saveOne();
+        const field = nameField('Room 1');
+        act(() => field.focus());
+        fireEvent.change(field, { target: { value: 'Lounge' } });
+        abandon(field);
+        act(() => field.blur());
+        expect(nameField('Room 1').value).toBe('Room 1');
+        expect(storedSaves().map((saved) => saved.name)).toEqual(['Room 1']);
+      });
+    });
+
+    test('saved before they had names still load, named after the next unused room number', () => {
+      render(<App />);
+      drawSquareRoom();
+      fireEvent.click(button('Save'));
+      const [{ name, ...unnamed }] = storedSaves();
+      localStorage.setItem('room-sensors_saved', JSON.stringify([unnamed]));
+      cleanup();
+      render(<App />);
+      fireEvent.click(button('Clear'));
+      fireEvent.click(button('Load Room 1'));
+      expect(stored().room).toEqual(unnamed.plan.room);
+    });
+
+    test('are kept between visits, dropping any that no longer parse', () => {
+      render(<App />);
+      drawSquareRoom();
+      fireEvent.click(button('Save'));
+      const [kept] = storedSaves();
+      localStorage.setItem('room-sensors_saved', JSON.stringify([{ ...kept, id: 'broken', plan: { room: 'square' } }, kept]));
+      cleanup();
+      render(<App />);
+      expect(cards()).toHaveLength(1);
+      fireEvent.click(button('Load Room 1'));
+      expect(stored().room).toEqual(kept.plan.room);
     });
   });
 });

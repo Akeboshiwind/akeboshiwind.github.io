@@ -9,12 +9,14 @@ import { perimeterPoint, doorGeometry, pointInPolygon, segmentsCross, wallSegmen
 export const SAMPLE_STEP = 0.25;
 export const DOOR_AREA_RADIUS = 1.5;
 
-/** How much each part inside the room counts towards the total, against the others present. */
-export const WEIGHTS = Object.freeze({ room: 0.3, people: 0.25, front: 0.2, door: 0.15 });
-/** What seeing all of outside the door takes off the total. */
-export const OUTSIDE_PENALTY = 0.3;
+/**
+ * A weight per kind: how much each part inside the room counts towards the total, against the others present,
+ * and, for `outside`, what seeing all of outside the door takes off the total.
+ */
+export const DEFAULT_WEIGHTS = Object.freeze({ room: 0.3, people: 0.25, front: 0.2, door: 0.15, outside: 0.3 });
 
-const KINDS = ['room', 'people', 'front', 'door', 'outside'];
+const INSIDE = ['room', 'people', 'front', 'door'];
+const KINDS = [...INSIDE, 'outside'];
 
 const roomCells = (room, furniture) => {
   const xs = room.map((p) => p.x);
@@ -50,6 +52,7 @@ const outsideCells = (room, door) => {
  * The scene's samples, each `{ kind, point, blockers }`, front samples with the unit vector `faces` too.
  * People and fronts each come in the order of `seats`.
  * The room, its people and their fronts are seen with the door shut; the door area and outside with it open.
+ * Where there is a door, room samples carry `openBlockers` too, for drawing what the open door hides; nothing scores them.
  * Nothing is hidden by the furniture it is in, so a seat on a tall sofa is seen.
  */
 export const sampleScene = ({ room, furniture, door, seats }) => {
@@ -64,7 +67,7 @@ export const sampleScene = ({ room, furniture, door, seats }) => {
   const nearDoor = (p) => Math.hypot(p.x - doorCentre.x, p.y - doorCentre.y) <= DOOR_AREA_RADIUS;
 
   return [
-    ...cells.map(sample('room', shut)),
+    ...cells.map((point) => ({ ...sample('room', shut)(point), ...(door && { openBlockers: open(point) }) })),
     ...seats.map(({ x, y }) => sample('people', shut)({ x, y })),
     ...seats.map(({ x, y, facing }) => ({
       ...sample('front', shut)({ x, y }),
@@ -102,11 +105,18 @@ export const union = (a, b) => a.map((v, i) => v | b[i]);
 export const seenByAny = (room, samples, sensors) =>
   sensors.map((sensor) => seenBy(room, samples, sensor)).reduce(union, new Uint8Array(samples.length));
 
+/** One flag per sample: 1 where a room sample seen in `flags` is hidden from all of `sensors` while the door is open. */
+export const hiddenByDoor = (room, samples, flags, sensors) => {
+  const opened = samples.map((s) => (s.openBlockers ? { ...s, blockers: s.openBlockers } : s));
+  const open = seenByAny(room, opened, sensors);
+  return flags.map((seen, i) => (samples[i].openBlockers && seen && !open[i] ? 1 : 0));
+};
+
 /**
  * The fraction seen of each kind — null where there is none — and the total: the weighted mean of the parts
- * inside the room that are present, less the outside penalty for the fraction of outside seen.
+ * inside the room that are present, less the outside weight for the fraction of outside seen.
  */
-export const score = (samples, flags) => {
+export const score = (samples, flags, weights) => {
   const counts = Object.fromEntries(KINDS.map((k) => [k, 0]));
   const seen = { ...counts };
   samples.forEach(({ kind }, i) => {
@@ -114,18 +124,18 @@ export const score = (samples, flags) => {
     seen[kind] += flags[i];
   });
   const parts = Object.fromEntries(KINDS.map((k) => [k, counts[k] ? seen[k] / counts[k] : null]));
-  const inside = Object.keys(WEIGHTS).filter((k) => parts[k] !== null);
-  const weight = inside.reduce((s, k) => s + WEIGHTS[k], 0);
-  const gain = weight ? inside.reduce((s, k) => s + WEIGHTS[k] * parts[k], 0) / weight : 0;
-  return { parts, total: gain - OUTSIDE_PENALTY * (parts.outside ?? 0) };
+  const inside = INSIDE.filter((k) => parts[k] !== null);
+  const weight = inside.reduce((s, k) => s + weights[k], 0);
+  const gain = weight ? inside.reduce((s, k) => s + weights[k] * parts[k], 0) / weight : 0;
+  return { parts, total: gain - weights.outside * (parts.outside ?? 0) };
 };
 
 /** Each sample's share of the total: a view's total is the sum of the shares of the samples it sees. */
-export const shares = (samples) => {
+export const shares = (samples, weights) => {
   const counts = Object.fromEntries(KINDS.map((k) => [k, 0]));
   samples.forEach(({ kind }) => (counts[kind] += 1));
-  const weight = Object.keys(WEIGHTS).reduce((s, k) => s + (counts[k] ? WEIGHTS[k] : 0), 0);
+  const weight = INSIDE.reduce((s, k) => s + (counts[k] ? weights[k] : 0), 0);
   return Float64Array.from(samples, ({ kind }) =>
-    kind === 'outside' ? -OUTSIDE_PENALTY / counts.outside : WEIGHTS[kind] / (weight * counts[kind]),
+    kind === 'outside' ? -weights.outside / counts.outside : weight ? weights[kind] / (weight * counts[kind]) : 0,
   );
 };

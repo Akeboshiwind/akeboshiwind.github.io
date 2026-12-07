@@ -26,6 +26,11 @@ const offset = (p, d, by) => ({ x: p.x + d.x * by, y: p.y + d.y * by });
 
 const pixelFont = () => getComputedStyle(document.documentElement).getPropertyValue('--font-pixel').trim();
 
+function tagSize(ctx, font, text) {
+  ctx.font = `${NUMBER_PX}px ${font}`;
+  return { w: Math.ceil(ctx.measureText(text).width) + 2 * CELL, h: NUMBER_PX + CELL };
+}
+
 function painter(ctx, scale, font) {
   const at = (p) => [p.x * scale, p.y * scale];
   const path = (points, closed) => {
@@ -71,9 +76,7 @@ function painter(ctx, scale, font) {
     number(p, index, colors) {
       const text = String(index + 1);
       const [x, y] = at(p);
-      ctx.font = `${NUMBER_PX}px ${font}`;
-      const w = Math.ceil(ctx.measureText(text).width) + 2 * CELL;
-      const h = NUMBER_PX + CELL;
+      const { w, h } = tagSize(ctx, font, text);
       ctx.fillStyle = colors.bg;
       ctx.fillRect(Math.round(x - w / 2), Math.round(y - h / 2), w, h);
       ctx.fillStyle = colors.heading;
@@ -115,12 +118,56 @@ function drawGrid(ctx, scale, width, height, color) {
     for (let x = 0; x < width; x += 2 * CELL) ctx.fillRect(x, Math.round(m * scale), CELL, CELL);
 }
 
+/**
+ * Numbers the metre lines along the top edge and down the left, every `step` metres so that numbers centred on their
+ * lines don't collide. The numbers at either end are kept inside the canvas, which can push one into its neighbour, so
+ * the ends are placed first and a number that would touch one already placed is left out.
+ */
+function drawScale(ctx, font, scale, width, height, colors) {
+  const step = Math.ceil((tagSize(ctx, font, String(WORLD.width)).w + 2 * CELL) / scale);
+  const clamp = (v, half, max) => Math.round(Math.min(Math.max(v, half), max - half));
+  const axis = (from, to, place) => {
+    const lines = [];
+    for (let m = from; m <= to; m += step) lines.push(m);
+    if (lines.length === 0) return [];
+    const placed = [];
+    const touches = (a) => placed.some((b) => a.lo < b.hi && b.lo < a.hi);
+    for (const m of [lines[0], lines.at(-1), ...lines.slice(1, -1)]) {
+      const mark = place(m, tagSize(ctx, font, String(m)));
+      if (!touches(mark)) placed.push(mark);
+    }
+    return placed;
+  };
+  const top = axis(0, WORLD.width, (m, { w, h }) => {
+    const x = clamp(m * scale, w / 2, width);
+    return { m, x, y: Math.round(h / 2), w, h, lo: x - w / 2 - CELL, hi: x + w / 2 + CELL };
+  });
+  const left = axis(step, WORLD.height, (m, { w, h }) => {
+    const y = clamp(m * scale, h / 2, height);
+    return { m, x: Math.round(w / 2), y, w, h, lo: y - h / 2 - CELL, hi: y + h / 2 + CELL };
+  });
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  [top, left].forEach((marks) =>
+    marks
+      .sort((a, b) => a.m - b.m)
+      .forEach(({ m, x, y, w, h }) => {
+        ctx.fillStyle = colors.bg;
+        ctx.fillRect(x - Math.round(w / 2), y - Math.round(h / 2), w, h);
+        ctx.fillStyle = colors.text;
+        ctx.fillText(String(m), x, y);
+      }),
+  );
+}
+
 const checker = (col, row) => (col + row) % 2 === 0;
 const hatch = (col, row) => (col + row) % 4 === 0;
+const dots = (col, row) => col % 2 === 0 && row % 2 === 0;
 
-function drawView(p, samples, flags, colors) {
+function drawView(p, { samples, flags, hidden }, colors) {
   samples.forEach(({ kind, point }, i) => {
-    if (kind === 'room' && flags[i]) p.pattern(point, SAMPLE_STEP, colors.accent, checker);
+    if (kind === 'room' && flags[i]) p.pattern(point, SAMPLE_STEP, colors.accent, hidden[i] ? dots : checker);
     if (kind === 'outside' && flags[i]) p.pattern(point, SAMPLE_STEP, colors.heading, hatch);
   });
 }
@@ -181,12 +228,14 @@ export function drawPlan(canvas, { plan, view, gesture, handles }) {
   const { width, height } = canvas;
   const scale = width / WORLD.width;
   const colors = themeColors();
-  const p = painter(ctx, scale, pixelFont());
+  const font = pixelFont();
+  const p = painter(ctx, scale, font);
 
   ctx.fillStyle = colors.bg;
   ctx.fillRect(0, 0, width, height);
   drawGrid(ctx, scale, width, height, colors.border);
-  if (view) drawView(p, view.samples, view.flags, colors);
+  drawScale(ctx, font, scale, width, height, colors);
+  if (view) drawView(p, view, colors);
   drawFurniture(ctx, p, scale, plan.furniture, colors);
   if (plan.room) p.stroke(plan.room, { color: colors.heading, closed: true });
   if (plan.room && plan.door) drawDoor(p, plan.room, plan.door, colors);

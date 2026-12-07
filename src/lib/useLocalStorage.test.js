@@ -34,6 +34,22 @@ describe('useLocalStorage', () => {
     expect(localStorage.getItem('key')).toBeNull();
   });
 
+  test('reads what was stored through parse, and stores what it read back', () => {
+    localStorage.setItem('key', JSON.stringify([1, 'two', 3]));
+    const { result } = renderHook(() =>
+      useLocalStorage('key', [], { parse: (v) => v.filter(Number.isInteger) })
+    );
+    expect(result.current[0]).toEqual([1, 3]);
+    expect(JSON.parse(localStorage.getItem('key'))).toEqual([1, 3]);
+  });
+
+  test('lets an error thrown by parse through, leaving what was stored', () => {
+    localStorage.setItem('key', JSON.stringify([1]));
+    const parse = () => { throw new Error('bug'); };
+    expect(() => renderHook(() => useLocalStorage('key', [], { parse }))).toThrow('bug');
+    expect(localStorage.getItem('key')).toBe('[1]');
+  });
+
   test('falls back to initial value if JSON parse fails', () => {
     localStorage.setItem('key', 'not-json{');
     const { result } = renderHook(() => useLocalStorage('key', 'default'));
