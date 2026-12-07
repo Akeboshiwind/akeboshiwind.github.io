@@ -3,6 +3,7 @@
  * The door and sensors stand on the room's walls, so they exist only while the room does.
  */
 import { FP300, parseRoom, pointInPolygon, snapToPerimeter, fitDoor } from './geometry.js';
+import { DEFAULT_WEIGHTS } from './scoring.js';
 
 export const DOOR_WIDTH = 0.9;
 
@@ -12,7 +13,19 @@ export const SENSOR_LIMITS = Object.freeze({
   range: Object.freeze({ min: 0.5, max: 10, step: 0.5 }),
 });
 
-export const EMPTY = Object.freeze({ draft: [], room: null, furniture: [], door: null, seats: [], sensors: [], searchWith: FP300 });
+/** The weights each part of the score can be set to; the defaults lie inside them. */
+export const WEIGHT_LIMITS = Object.freeze({ min: 0, max: 1, step: 0.05 });
+
+export const EMPTY = Object.freeze({
+  draft: [],
+  room: null,
+  furniture: [],
+  door: null,
+  seats: [],
+  sensors: [],
+  searchWith: FP300,
+  weights: DEFAULT_WEIGHTS,
+});
 
 const placeDoor = (plan, at) => {
   const placement = fitDoor(plan.room, snapToPerimeter(plan.room, at), DOOR_WIDTH);
@@ -34,6 +47,11 @@ const remove = (plan, kind, index) => {
 
 const fitsSensor = (spec) =>
   Object.entries(spec).every(([key, value]) => Object.hasOwn(SENSOR_LIMITS, key) && value >= SENSOR_LIMITS[key].min && value <= SENSOR_LIMITS[key].max);
+
+const fitsWeights = (weights) =>
+  Object.entries(weights).every(
+    ([part, value]) => Object.hasOwn(DEFAULT_WEIGHTS, part) && value >= WEIGHT_LIMITS.min && value <= WEIGHT_LIMITS.max,
+  );
 
 const onWall = (room, { edge, t }) => has(room, edge) && t >= 0 && t <= 1;
 
@@ -100,6 +118,8 @@ export const edit = (plan, action) => {
       return fitsSensor(action.spec) ? change(plan, 'sensors', action.index, (sensor) => ({ ...sensor, ...action.spec })) : plan;
     case 'search with':
       return fitsSensor(action.spec) ? { ...plan, searchWith: { ...plan.searchWith, ...action.spec } } : plan;
+    case 'weights':
+      return fitsWeights(action.weights) ? { ...plan, weights: { ...plan.weights, ...action.weights } } : plan;
     case 'remove':
       return remove(plan, action.kind, action.index);
     case 'clear':
@@ -154,6 +174,11 @@ const sensorSpec = (v) => {
   return { fovDegrees: within(fovDegrees, SENSOR_LIMITS.fovDegrees), range: within(range, SENSOR_LIMITS.range) };
 };
 
+const weightsOf = (v) => {
+  const given = record(v);
+  return Object.fromEntries(Object.keys(DEFAULT_WEIGHTS).map((part) => [part, within(given[part], WEIGHT_LIMITS)]));
+};
+
 const sensor = (room, v) => ({ ...placement(room, v), facing: number(v.facing), ...sensorSpec(v) });
 
 const parse = (v) => {
@@ -168,6 +193,7 @@ const parse = (v) => {
     seats: list(plan.seats, facingPoint),
     sensors: list(plan.sensors, (s) => sensor(onWalls(), s)),
     searchWith: sensorSpec(plan.searchWith),
+    weights: plan.weights === undefined ? DEFAULT_WEIGHTS : weightsOf(plan.weights),
   };
 };
 

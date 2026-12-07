@@ -4,7 +4,7 @@ import { SectionLabel } from '../../../components/pixel/SectionLabel.jsx';
 import { useLocalStorage } from '../../../lib/useLocalStorage.js';
 import { FP300, perimeterPoint, snapToPerimeter } from './geometry.js';
 import { sampleScene, seenByAny, score, DEFAULT_WEIGHTS } from './scoring.js';
-import { SENSOR_LIMITS, edit, parsePlan } from './plan.js';
+import { SENSOR_LIMITS, WEIGHT_LIMITS, edit, parsePlan } from './plan.js';
 import { bestPair, bestSingle } from './search.js';
 import { WORLD, drawPlan } from './canvas.js';
 import { GRID, rectBetween, snap } from './grid.js';
@@ -31,11 +31,11 @@ const TOOLS = [
 ];
 
 const PARTS = [
-  ['room', 'Room'],
-  ['people', 'People'],
-  ['front', 'People from the front'],
-  ['door', 'By the door, open'],
-  ['outside', 'Outside the door, lower is better'],
+  { part: 'room', seen: 'Room', weight: 'Room' },
+  { part: 'people', seen: 'People', weight: 'People' },
+  { part: 'front', seen: 'People from the front', weight: 'People from the front' },
+  { part: 'door', seen: 'By the door, open', weight: 'By the door, open' },
+  { part: 'outside', seen: 'Outside the door, lower is better', weight: 'Outside the door, penalty' },
 ];
 
 const same = (a, b) => a.x === b.x && a.y === b.y;
@@ -189,8 +189,8 @@ function Score({ result }) {
           <tr><th>Seen</th><th className="text-right">Share</th></tr>
         </thead>
         <tbody>
-          {PARTS.map(([part, label]) => (
-            <tr key={part}><td>{label}</td><td className="text-right pixel-num">{percent(result.parts[part])}</td></tr>
+          {PARTS.map(({ part, seen }) => (
+            <tr key={part}><td>{seen}</td><td className="text-right pixel-num">{percent(result.parts[part])}</td></tr>
           ))}
         </tbody>
       </table>
@@ -200,10 +200,30 @@ function Score({ result }) {
 
 function Slider({ label, limits, value, onChange }) {
   return (
-    <label className="flex flex-col gap-1 min-w-32 flex-1">
+    <label className="flex flex-col justify-between gap-1 min-w-32 flex-1">
       <span className="label">{label}</span>
       <input type="range" className="pixel-range" {...limits} value={value} onChange={(e) => onChange(Number(e.target.value))} />
     </label>
+  );
+}
+
+function Weights({ weights, onChange }) {
+  const atDefaults = PARTS.every(({ part }) => weights[part] === DEFAULT_WEIGHTS[part]);
+  return (
+    <div role="group" aria-label="Weights" className="flex flex-wrap gap-x-4 gap-y-2">
+      {PARTS.map(({ part, weight }) => (
+        <Slider
+          key={part}
+          label={`${weight} ${weights[part].toFixed(2)}`}
+          limits={WEIGHT_LIMITS}
+          value={weights[part]}
+          onChange={(value) => onChange({ [part]: value })}
+        />
+      ))}
+      <button className="pixel-button self-end" disabled={atDefaults} onClick={() => onChange(DEFAULT_WEIGHTS)}>
+        Reset
+      </button>
+    </div>
   );
 }
 
@@ -271,7 +291,7 @@ export function App() {
 
   const samples = useMemo(() => room && sampleScene({ room, furniture, door, seats }), [room, furniture, door, seats]);
   const view = useMemo(() => samples && { samples, flags: seenByAny(room, samples, sensors) }, [room, samples, sensors]);
-  const result = view && score(view.samples, view.flags, DEFAULT_WEIGHTS);
+  const result = view && score(view.samples, view.flags, plan.weights);
 
   const choose = (id) => {
     setTool(id);
@@ -297,7 +317,7 @@ export function App() {
     setSelection(null);
   };
 
-  const find = (search) => () => onEdit({ type: 'found', sensors: search({ room, furniture, door, seats }, plan.searchWith, DEFAULT_WEIGHTS).sensors });
+  const find = (search) => () => onEdit({ type: 'found', sensors: search({ room, furniture, door, seats }, plan.searchWith, plan.weights).sensors });
 
   return (
     <main className="flex flex-col gap-2">
@@ -332,6 +352,7 @@ export function App() {
 
       <SectionLabel className="mt-6">Score</SectionLabel>
       {result ? <Score result={result} /> : <p>Close a room to score it.</p>}
+      <Weights weights={plan.weights} onChange={(weights) => onEdit({ type: 'weights', weights })} />
     </main>
   );
 }

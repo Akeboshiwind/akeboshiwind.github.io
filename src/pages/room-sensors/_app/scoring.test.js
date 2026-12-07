@@ -215,7 +215,7 @@ describe('score', () => {
 });
 
 describe('shares', () => {
-  const total = (samples, flags) => shares(samples, DEFAULT_WEIGHTS).reduce((s, share, i) => s + share * flags[i], 0);
+  const total = (samples, flags, weights = DEFAULT_WEIGHTS) => shares(samples, weights).reduce((s, share, i) => s + share * flags[i], 0);
 
   test.each([
     ['every kind', ['room', 'room', 'room', 'people', 'front', 'door', 'door', 'outside', 'outside', 'outside']],
@@ -226,6 +226,15 @@ describe('shares', () => {
     for (let bits = 0; bits < 2 ** samples.length; bits++) {
       const flags = Uint8Array.from(samples, (_, i) => (bits >> i) & 1);
       expect(total(samples, flags)).toBeCloseTo(score(samples, flags, DEFAULT_WEIGHTS).total, 12);
+    }
+  });
+
+  test('sum to the total when nothing inside the room counts', () => {
+    const samples = ['room', 'people', 'outside'].map((kind) => ({ kind }));
+    const weights = { ...DEFAULT_WEIGHTS, room: 0, people: 0 };
+    for (let bits = 0; bits < 2 ** samples.length; bits++) {
+      const flags = Uint8Array.from(samples, (_, i) => (bits >> i) & 1);
+      expect(total(samples, flags, weights)).toBeCloseTo(score(samples, flags, weights).total, 12);
     }
   });
 });

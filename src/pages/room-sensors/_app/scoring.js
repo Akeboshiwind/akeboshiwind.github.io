@@ -128,6 +128,6 @@ export const shares = (samples, weights) => {
   samples.forEach(({ kind }) => (counts[kind] += 1));
   const weight = INSIDE.reduce((s, k) => s + (counts[k] ? weights[k] : 0), 0);
   return Float64Array.from(samples, ({ kind }) =>
-    kind === 'outside' ? -weights.outside / counts.outside : weights[kind] / (weight * counts[kind]),
+    kind === 'outside' ? -weights.outside / counts.outside : weight ? weights[kind] / (weight * counts[kind]) : 0,
   );
 };

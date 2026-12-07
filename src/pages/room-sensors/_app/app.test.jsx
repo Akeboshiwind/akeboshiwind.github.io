@@ -75,7 +75,9 @@ describe('Room Sensors', () => {
     placeSensor(drawSquareRoom());
     expect(screen.queryByText('Placed')).toBeNull();
     expect(screen.queryByRole('list')).toBeNull();
-    expect(screen.getByRole('table').closest('main').lastElementChild).toBe(screen.getByRole('table'));
+    const heading = screen.getByText('Score').closest('h2');
+    const page = [...heading.parentElement.children];
+    expect(page.slice(page.indexOf(heading) + 1)).toEqual([heading.nextElementSibling, screen.getByRole('table'), screen.getByRole('group', { name: 'Weights' })]);
   });
 
   test('the plan is wider than the text column, but never taller than the screen', () => {
@@ -187,6 +189,37 @@ describe('Room Sensors', () => {
     expect(total()).not.toBe('0%');
     const roomRow = within(screen.getByRole('table')).getByText('Room').closest('tr');
     expect(roomRow.textContent).not.toContain('0%');
+  });
+
+  describe('weighting the score', () => {
+    const weights = () => within(screen.getByRole('group', { name: 'Weights' }));
+
+    test('a slider per part, labelled with its weight, changes the total', () => {
+      render(<App />);
+      placeSensor(drawSquareRoom());
+      const before = total();
+      const room = weights().getByRole('slider', { name: 'Room 0.30' });
+      ['People 0.25', 'People from the front 0.20', 'By the door, open 0.15', 'Outside the door, penalty 0.30'].forEach((name) =>
+        expect(weights().getByRole('slider', { name })).toBeTruthy(),
+      );
+      expect(screen.getByRole('cell', { name: 'Outside the door, lower is better' })).toBeTruthy();
+      fireEvent.change(room, { target: { value: '0' } });
+      expect(stored().weights.room).toBe(0);
+      expect(weights().getByRole('slider', { name: 'Room 0.00' })).toBe(room);
+      expect(total()).not.toBe(before);
+    });
+
+    test('resets to the default weights', () => {
+      render(<App />);
+      drawSquareRoom();
+      const reset = weights().getByRole('button', { name: 'Reset' });
+      expect(reset.disabled).toBe(true);
+      fireEvent.change(weights().getByRole('slider', { name: /^People 0/ }), { target: { value: '0.6' } });
+      fireEvent.change(weights().getByRole('slider', { name: /^Outside/ }), { target: { value: '1' } });
+      fireEvent.click(reset);
+      expect(stored().weights).toEqual({ room: 0.3, people: 0.25, front: 0.2, door: 0.15, outside: 0.3 });
+      expect(reset.disabled).toBe(true);
+    });
   });
 
   describe('finding sensors', () => {
