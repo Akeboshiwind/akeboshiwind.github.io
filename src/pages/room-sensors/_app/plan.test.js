@@ -293,6 +293,11 @@ test('clearing starts again', () => {
   expect(edit(room, { type: 'clear' })).toBe(EMPTY);
 });
 
+test('loading a saved plan replaces the plan with it', () => {
+  const saved = edit(room, { type: 'seat', seat: { x: 2, y: 2, facing: 0 } });
+  expect(edit(EMPTY, { type: 'load', plan: saved })).toBe(saved);
+});
+
 describe('loading a stored plan', () => {
   const furnished = [
     { type: 'corner', point: pt(9, 9) },

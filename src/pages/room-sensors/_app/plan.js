@@ -124,6 +124,8 @@ export const edit = (plan, action) => {
       return remove(plan, action.kind, action.index);
     case 'clear':
       return EMPTY;
+    case 'load':
+      return action.plan;
   }
   throw new Error(`Unknown edit: ${action.type}`);
 };
@@ -197,12 +199,15 @@ const parse = (v) => {
   };
 };
 
-/** The plan stored as `value`, which may be stale or malformed; EMPTY where any part of it is malformed or no longer fits its room. */
-export const parsePlan = (value) => {
+/** The plan stored as `value`, which may be stale or malformed; null where any part of it is malformed or no longer fits its room. */
+export const readPlan = (value) => {
   try {
     return parse(value);
   } catch (error) {
-    if (error instanceof Unparsable) return EMPTY;
+    if (error instanceof Unparsable) return null;
     throw error;
   }
 };
+
+/** The plan stored as `value`, as `readPlan` reads it; EMPTY where it reads none. */
+export const parsePlan = (value) => readPlan(value) ?? EMPTY;

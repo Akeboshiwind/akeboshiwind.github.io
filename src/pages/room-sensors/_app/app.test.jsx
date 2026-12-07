@@ -13,6 +13,8 @@ beforeEach(() => {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(fakeContext);
   vi.spyOn(HTMLCanvasElement.prototype, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: WORLD.width * PX, height: WORLD.height * PX });
   HTMLCanvasElement.prototype.setPointerCapture = noop;
+  let pictures = 0;
+  vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockImplementation(() => `data:image/png;base64,${++pictures}`);
 });
 
 afterEach(() => {
@@ -70,14 +72,19 @@ describe('Room Sensors', () => {
     expect(within(row).getByRole('group').getAttribute('aria-label')).toBe('Selected: Room');
   });
 
-  test('ends at the score, with no list of what is placed: the plan is where it is picked and changed', () => {
+  test('the score is followed by its weights and then the saved plans, with no list of what is placed: the plan is where it is picked and changed', () => {
     render(<App />);
     placeSensor(drawSquareRoom());
     expect(screen.queryByText('Placed')).toBeNull();
     expect(screen.queryByRole('list')).toBeNull();
     const heading = screen.getByText('Score').closest('h2');
     const page = [...heading.parentElement.children];
-    expect(page.slice(page.indexOf(heading) + 1)).toEqual([heading.nextElementSibling, screen.getByRole('table'), screen.getByRole('group', { name: 'Weights' })]);
+    const saved = screen.getByText('Saved').closest('h2');
+    expect(page.slice(page.indexOf(heading) + 1, page.indexOf(saved))).toEqual([
+      heading.nextElementSibling,
+      screen.getByRole('table'),
+      screen.getByRole('group', { name: 'Weights' }),
+    ]);
   });
 
   test('the plan is wider than the text column, but never taller than the screen', () => {
@@ -687,12 +694,103 @@ describe('Room Sensors', () => {
     test('unless what was stored is no longer a plan', () => {
       render(<App />);
       drawSquareRoom();
-      const stored = Object.keys(localStorage);
-      expect(stored).toHaveLength(1);
-      localStorage.setItem(stored[0], JSON.stringify({ room: 'square' }));
+      localStorage.setItem('room-sensors_plan', JSON.stringify({ room: 'square' }));
       cleanup();
       render(<App />);
       expect(screen.getByText('Close a room to score it.')).toBeTruthy();
+    });
+  });
+
+  describe('saving plans', () => {
+    const button = (name) => screen.getByRole('button', { name });
+    const cards = () => screen.queryAllByRole('button', { name: /^Load saved plan/ });
+    const storedSaves = () => JSON.parse(localStorage.getItem('room-sensors_saved'));
+
+    test('none at first, and nothing to save until there is a room', () => {
+      render(<App />);
+      expect(screen.getByText('No saved plans yet')).toBeTruthy();
+      expect(button('Save').disabled).toBe(true);
+    });
+
+    test('saves the plan with a picture of it, newest last', () => {
+      render(<App />);
+      const canvas = drawSquareRoom();
+      fireEvent.click(button('Save'));
+      placeSensor(canvas);
+      fireEvent.click(button('Save'));
+      expect(screen.queryByText('No saved plans yet')).toBeNull();
+      expect(cards().map((card) => card.querySelector('img').getAttribute('src'))).toEqual(['data:image/png;base64,1', 'data:image/png;base64,2']);
+      expect(storedSaves().map((saved) => saved.plan.sensors.length)).toEqual([0, 1]);
+    });
+
+    test('loads a saved plan in place of the plan, undone in one step', () => {
+      render(<App />);
+      drawSquareRoom();
+      fireEvent.click(button('Save'));
+      fireEvent.click(button('Clear'));
+      fireEvent.click(button('Load saved plan 1'));
+      expect(stored().room).not.toBeNull();
+      expect(total()).toBe('0%');
+      fireEvent.click(button('Undo'));
+      expect(stored().room).toBeNull();
+      expect(cards()).toHaveLength(1);
+    });
+
+    test('lets go of what was selected on loading a saved plan, as it may have its own item in that place', () => {
+      render(<App />);
+      const canvas = drawSquareRoom();
+      placeSensor(canvas);
+      fireEvent.click(button('Sensor'));
+      fireEvent.pointerDown(canvas, at(1, 3));
+      fireEvent.pointerMove(canvas, at(3, 3));
+      fireEvent.pointerUp(canvas, at(3, 3));
+      fireEvent.click(button('Save'));
+      fireEvent.click(button('Select'));
+      click(canvas, 1, 3);
+      expect(screen.getByRole('group', { name: 'Selected: Sensor 2' })).toBeTruthy();
+      fireEvent.click(button('Load saved plan 1'));
+      expect(screen.queryByRole('group', { name: /^Selected/ })).toBeNull();
+    });
+
+    test('pictures the plan itself, not the canvas with the handles of what is selected', () => {
+      const copied = [];
+      HTMLCanvasElement.prototype.getContext.mockReturnValue(
+        new Proxy(fakeContext, { get: (context, key) => (key === 'drawImage' ? (source) => copied.push(source) : context[key]) }),
+      );
+      render(<App />);
+      const canvas = drawSquareRoom();
+      fireEvent.click(button('Select'));
+      click(canvas, 5, 3);
+      fireEvent.click(button('Save'));
+      expect(copied).toHaveLength(1);
+      expect(copied[0]).not.toBe(canvas);
+    });
+
+    test('deletes a saved plan, leaving the plan and the other saves', () => {
+      render(<App />);
+      const canvas = drawSquareRoom();
+      fireEvent.click(button('Save'));
+      placeSensor(canvas);
+      fireEvent.click(button('Save'));
+      fireEvent.click(button('Delete saved plan 1'));
+      expect(storedSaves().map((saved) => saved.plan.sensors.length)).toEqual([1]);
+      expect(stored().sensors).toHaveLength(1);
+      expect(button('Undo').disabled).toBe(false);
+      fireEvent.click(button('Undo'));
+      expect(cards()).toHaveLength(1);
+    });
+
+    test('are kept between visits, dropping any that no longer parse', () => {
+      render(<App />);
+      drawSquareRoom();
+      fireEvent.click(button('Save'));
+      const [kept] = storedSaves();
+      localStorage.setItem('room-sensors_saved', JSON.stringify([{ ...kept, id: 'broken', plan: { room: 'square' } }, kept]));
+      cleanup();
+      render(<App />);
+      expect(cards()).toHaveLength(1);
+      fireEvent.click(button('Load saved plan 1'));
+      expect(stored().room).toEqual(kept.plan.room);
     });
   });
 });

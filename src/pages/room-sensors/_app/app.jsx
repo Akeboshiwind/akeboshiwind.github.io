@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { SectionLabel } from '../../../components/pixel/SectionLabel.jsx';
+import { Icon } from '../../../components/pixel/Icon.jsx';
+import closeIcon from 'pixelarticons/svg/close.svg?raw';
 import { useLocalStorage } from '../../../lib/useLocalStorage.js';
 import { FP300, perimeterPoint, snapToPerimeter } from './geometry.js';
 import { sampleScene, seenByAny, score, DEFAULT_WEIGHTS } from './scoring.js';
@@ -11,6 +13,7 @@ import { GRID, rectBetween, snap } from './grid.js';
 import { current, handlesOf } from './select.js';
 import { dragTo, grab } from './drag.js';
 import { record, redo, start, undo } from './history.js';
+import { parseSaved } from './saved.js';
 
 const PREFIX = 'room-sensors_';
 // How far the pointer moves, in metres, before a drag aims rather than a click placing.
@@ -18,6 +21,9 @@ const AIM_FROM = 0.15;
 const UP = -Math.PI / 2;
 // How far from the pointer, in screen px, a click reaches for something to select, so a finger can pick a small item.
 const REACH_PX = 16;
+
+// Small, as each saved plan's picture is a data URL in localStorage.
+const THUMBNAIL = { width: 120, height: Math.round((120 * WORLD.height) / WORLD.width) };
 
 // As wide as leaves the whole plan, and a little of the page around it, on screen.
 const FITS_SCREEN = `calc((100svh - 4rem) * ${WORLD.width / WORLD.height})`;
@@ -113,8 +119,7 @@ function useWidth(ref) {
   return width;
 }
 
-function Plan({ plan, view, tool, selected, onEdit, onPlace, onSelect, onDelete }) {
-  const canvas = useRef(null);
+function Plan({ ref: canvas, plan, view, tool, selected, onEdit, onPlace, onSelect, onDelete }) {
   const width = useWidth(canvas);
   const theme = useThemeVersion();
   const [gesture, setGesture] = useState(null);
@@ -288,6 +293,68 @@ function Selected({ selection, door, furniture, sensors, onEdit, onDelete }) {
   );
 }
 
+function thumbnailOf({ width, height }, plan, view) {
+  const full = document.createElement('canvas');
+  full.width = width;
+  full.height = height;
+  drawPlan(full, { plan, view, gesture: null, handles: [] });
+  const thumbnail = document.createElement('canvas');
+  thumbnail.width = THUMBNAIL.width;
+  thumbnail.height = THUMBNAIL.height;
+  const context = thumbnail.getContext('2d');
+  // Shrunk without it, a wide screen's canvas loses its one-pixel walls between the samples.
+  context.imageSmoothingQuality = 'high';
+  context.drawImage(full, 0, 0, thumbnail.width, thumbnail.height);
+  return thumbnail.toDataURL('image/png');
+}
+
+function SavedCard({ saved, name, onLoad, onDelete }) {
+  return (
+    <div className="relative group">
+      <button className="block w-full cursor-pointer" aria-label={`Load ${name}`} onClick={onLoad}>
+        <img src={saved.thumbnail} alt="" {...THUMBNAIL} className="pixel-panel w-full hover:border-accent [image-rendering:pixelated]" />
+      </button>
+      <button
+        className="pixel-icon-button pixel-panel absolute -top-2 -right-2 w-6 h-6 bg-bg opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
+        data-variant="danger"
+        data-size="sm"
+        aria-label={`Delete ${name}`}
+        onClick={onDelete}
+      >
+        <Icon svg={closeIcon} className="w-3 h-3" />
+      </button>
+    </div>
+  );
+}
+
+function Saved({ saved, canSave, onSave, onLoad, onDelete }) {
+  return (
+    <>
+      <SectionLabel
+        className="mt-6 mb-2"
+        action={
+          <button className="pixel-button" data-variant="primary" disabled={!canSave} onClick={onSave}>
+            Save
+          </button>
+        }
+      >
+        Saved
+      </SectionLabel>
+      <div className="pt-2 pr-2">
+        {saved.length ? (
+          <div className="grid grid-cols-2 gap-2">
+            {saved.map((entry, i) => (
+              <SavedCard key={entry.id} saved={entry} name={`saved plan ${i + 1}`} onLoad={() => onLoad(entry)} onDelete={() => onDelete(entry)} />
+            ))}
+          </div>
+        ) : (
+          <div className="label opacity-50 text-center py-4">No saved plans yet</div>
+        )}
+      </div>
+    </>
+  );
+}
+
 const apply = (history, change) => change(history);
 
 function usePlan() {
@@ -300,6 +367,8 @@ function usePlan() {
 
 export function App() {
   const [history, change] = usePlan();
+  const [saved, setSaved] = useLocalStorage('saved', [], { prefix: PREFIX, parse: parseSaved });
+  const canvas = useRef(null);
   const plan = history.present;
   const onEdit = (action, gesture) => change((h) => record(h, edit(h.present, action), gesture));
   const [tool, setTool] = useState('room');
@@ -348,6 +417,13 @@ export function App() {
     setSelection(null);
   };
 
+  const save = () => setSaved((list) => [...list, { id: crypto.randomUUID(), plan, thumbnail: thumbnailOf(canvas.current, plan, view) }]);
+  const load = (entry) => {
+    onEdit({ type: 'load', plan: entry.plan });
+    setSelection(null);
+  };
+  const unsave = ({ id }) => setSaved((list) => list.filter((entry) => entry.id !== id));
+
   const find = (search) => () => onEdit({ type: 'found', sensors: search({ room, furniture, door, seats }, plan.searchWith, plan.weights).sensors });
 
   return (
@@ -371,7 +447,7 @@ export function App() {
           {selected && <Selected selection={selected} door={door} furniture={furniture} sensors={sensors} onEdit={onEdit} onDelete={deleteSelected} />}
         </div>
       )}
-      <Plan plan={plan} view={view} tool={tool} selected={selected} onEdit={onEdit} onPlace={place} onSelect={setSelection} onDelete={deleteSelected} />
+      <Plan ref={canvas} plan={plan} view={view} tool={tool} selected={selected} onEdit={onEdit} onPlace={place} onSelect={setSelection} onDelete={deleteSelected} />
 
       <SectionLabel className="mt-6">Find sensors</SectionLabel>
       <p>Search the walls for where sensors with this viewing angle and range see the most, and replace the sensors placed with them.</p>
@@ -386,6 +462,8 @@ export function App() {
       <SectionLabel className="mt-6">Score</SectionLabel>
       {result ? <Score result={result} /> : <p>Close a room to score it.</p>}
       <Weights weights={plan.weights} onChange={(weights, gesture) => onEdit({ type: 'weights', weights }, gesture)} />
+
+      <Saved saved={saved} canSave={room !== null} onSave={save} onLoad={load} onDelete={unsave} />
     </main>
   );
 }
