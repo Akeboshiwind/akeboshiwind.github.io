@@ -7,20 +7,20 @@ import { WORLD, drawPlan } from './canvas.js';
 // One canvas px per centimetre of the plan.
 const PX = 100;
 
-function recordingCanvas() {
+function recordingCanvas(px = PX) {
   const texts = [];
   const fills = [];
   const noop = () => {};
   const ctx = new Proxy({}, {
     get: (_, key) => {
-      if (key === 'fillText') return (text, x, y) => texts.push({ text, x: x / PX, y: y / PX });
-      if (key === 'fillRect') return (x, y, w, h) => fills.push({ x: x / PX, y: y / PX, w: w / PX, h: h / PX });
+      if (key === 'fillText') return (text, x, y) => texts.push({ text, x: x / px, y: y / px });
+      if (key === 'fillRect') return (x, y, w, h) => fills.push({ x: x / px, y: y / px, w: w / px, h: h / px });
       if (key === 'measureText') return (text) => ({ width: text.length * 8 });
       return noop;
     },
     set: () => true,
   });
-  return { canvas: { width: WORLD.width * PX, height: WORLD.height * PX, getContext: () => ctx }, texts, fills };
+  return { canvas: { width: WORLD.width * px, height: WORLD.height * px, getContext: () => ctx }, texts, fills };
 }
 
 const pt = (x, y) => ({ x, y });
@@ -48,7 +48,7 @@ describe('drawPlan', () => {
     expect(numbered(plan.furniture.map(({ x, y, w, h }) => pt(x + w / 2, y + h / 2)))).toEqual(['1', '2']);
     expect(numbered(plan.seats)).toEqual(['1', '2', '3']);
     expect(numbered(plan.sensors.map((sensor) => perimeterPoint(room, sensor).point))).toEqual(['1', '2']);
-    expect(texts).toHaveLength(7);
+    expect(texts.filter(({ x, y }) => x > 0.5 && y > 0.5)).toHaveLength(7);
   });
 
   test('draws a handle around what it marks, never over it, so a seat still shows whether it is seen', () => {
@@ -63,5 +63,51 @@ describe('drawPlan', () => {
     const handle = drawn.filter((fill) => covers(fill, at, 0.2));
     expect(handle).not.toHaveLength(0);
     expect(handle.filter((fill) => covers(fill, at, 0.07))).toEqual([]);
+  });
+
+  test('marks the metres along the top and left edges, inside the plan', () => {
+    const { canvas, texts } = recordingCanvas();
+
+    drawPlan(canvas, { plan: EMPTY, view: null, gesture: null, handles: [] });
+
+    const top = texts.filter(({ y }) => y < 0.5);
+    const left = texts.filter(({ y }) => y >= 0.5);
+    expect(top.map(({ text }) => text)).toEqual(['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12']);
+    expect(left.map(({ text }) => text)).toEqual(['1', '2', '3', '4', '5', '6', '7', '8']);
+    top.slice(1, -1).forEach(({ text, x }) => expect(x).toBe(Number(text)));
+    left.slice(0, -1).forEach(({ text, y }) => expect(y).toBe(Number(text)));
+    texts.forEach(({ x, y }) => {
+      expect(x).toBeGreaterThan(0);
+      expect(x).toBeLessThan(WORLD.width);
+      expect(y).toBeGreaterThan(0);
+      expect(y).toBeLessThan(WORLD.height);
+    });
+  });
+
+  test('marks every other metre where a mark for each would collide', () => {
+    const { canvas, texts } = recordingCanvas(20);
+
+    drawPlan(canvas, { plan: EMPTY, view: null, gesture: null, handles: [] });
+
+    expect(texts.map(({ text }) => text)).toEqual(['0', '2', '4', '6', '8', '10', '12', '2', '4', '6', '8']);
+  });
+
+  test('keeps the number at the end, kept inside the plan, clear of its neighbour', () => {
+    const { canvas, texts } = recordingCanvas(30);
+
+    drawPlan(canvas, { plan: EMPTY, view: null, gesture: null, handles: [] });
+
+    expect(texts.map(({ text }) => text)).toEqual(['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '12', '1', '2', '3', '4', '5', '6', '7', '8']);
+  });
+
+  test.each([
+    ['too small for a step to fit down the left edge', 2],
+    ['not yet laid out, so zero wide', 0],
+  ])('numbers only lines that are there on a plan %s', (_, px) => {
+    const { canvas, texts } = recordingCanvas(px);
+
+    drawPlan(canvas, { plan: EMPTY, view: null, gesture: null, handles: [] });
+
+    expect(texts.map(({ text }) => text)).toEqual(['0']);
   });
 });
