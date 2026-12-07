@@ -569,6 +569,108 @@ describe('Room Sensors', () => {
     });
   });
 
+  describe('undoing and redoing', () => {
+    const button = (name) => screen.getByRole('button', { name });
+    const choose = (name) => fireEvent.click(button(name));
+    const selected = () => screen.queryByRole('group', { name: /^Selected/ })?.getAttribute('aria-label');
+    const weight = () => within(screen.getByRole('group', { name: 'Weights' })).getByRole('slider', { name: /^Room/ });
+
+    test('sit in the tools, with nothing to undo or redo at first', () => {
+      render(<App />);
+      expect(button('Undo').parentElement).toBe(button('Room').parentElement);
+      expect([button('Undo').disabled, button('Redo').disabled]).toEqual([true, true]);
+    });
+
+    test('undoes each edit in turn, Clear among them, and redoes them', () => {
+      render(<App />);
+      placeSensor(drawSquareRoom());
+      choose('Clear');
+      choose('Undo');
+      expect(stored().sensors).toHaveLength(1);
+      choose('Undo');
+      expect(stored().sensors).toEqual([]);
+      expect(stored().room).not.toBeNull();
+      choose('Redo');
+      expect(stored().sensors).toHaveLength(1);
+      choose('Redo');
+      expect(stored().room).toBeNull();
+      expect(button('Redo').disabled).toBe(true);
+    });
+
+    test('an edit after an undo leaves nothing to redo', () => {
+      render(<App />);
+      const canvas = drawSquareRoom();
+      placeSensor(canvas);
+      choose('Undo');
+      expect(button('Redo').disabled).toBe(false);
+      placeSensor(canvas);
+      expect(button('Redo').disabled).toBe(true);
+    });
+
+    test('an edit that changes nothing leaves nothing to undo', () => {
+      render(<App />);
+      choose('Clear');
+      expect(button('Undo').disabled).toBe(true);
+    });
+
+    test('a slider dragged is undone in one step', () => {
+      render(<App />);
+      drawSquareRoom();
+      fireEvent.pointerDown(weight());
+      ['0.5', '0.7', '0.9'].forEach((value) => fireEvent.change(weight(), { target: { value } }));
+      fireEvent.pointerDown(weight());
+      fireEvent.change(weight(), { target: { value: '1' } });
+      choose('Undo');
+      expect(stored().weights.room).toBe(0.9);
+      choose('Undo');
+      expect(stored().weights.room).toBe(0.3);
+      expect(stored().room).not.toBeNull();
+    });
+
+    test('with Cmd or Ctrl+Z, and Shift to redo', () => {
+      render(<App />);
+      drawSquareRoom();
+      fireEvent.keyDown(window, { key: 'z', metaKey: true });
+      expect(stored().room).toBeNull();
+      fireEvent.keyDown(window, { key: 'Z', ctrlKey: true, shiftKey: true });
+      expect(stored().room).not.toBeNull();
+    });
+
+    test('lets go of a selection the undo removes', () => {
+      render(<App />);
+      const canvas = drawSquareRoom();
+      placeSensor(canvas);
+      choose('Select');
+      click(canvas, 3, 1);
+      expect(selected()).toBe('Selected: Sensor 1');
+      choose('Undo');
+      expect(selected()).toBeUndefined();
+    });
+
+    test('lets go of any selection, so it never lands on what takes its place', () => {
+      render(<App />);
+      const canvas = drawSquareRoom();
+      placeSensor(canvas);
+      choose('Select');
+      click(canvas, 3, 1);
+      choose('Undo');
+      choose('Redo');
+      expect(selected()).toBeUndefined();
+      click(canvas, 3, 1);
+      fireEvent.keyDown(window, { key: 'z', metaKey: true });
+      fireEvent.keyDown(window, { key: 'z', metaKey: true, shiftKey: true });
+      expect(selected()).toBeUndefined();
+    });
+
+    test('back to drawing a room once closing it is undone', () => {
+      render(<App />);
+      drawSquareRoom();
+      choose('Undo');
+      expect(stored().draft).toHaveLength(4);
+      expect(button('Room').getAttribute('aria-pressed')).toBe('true');
+    });
+  });
+
   describe('the plan is kept between visits', () => {
     test('as it was left', () => {
       render(<App />);

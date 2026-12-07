@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { SectionLabel } from '../../../components/pixel/SectionLabel.jsx';
 import { useLocalStorage } from '../../../lib/useLocalStorage.js';
@@ -10,6 +10,7 @@ import { WORLD, drawPlan } from './canvas.js';
 import { GRID, rectBetween, snap } from './grid.js';
 import { current, handlesOf } from './select.js';
 import { dragTo, grab } from './drag.js';
+import { record, redo, start, undo } from './history.js';
 
 const PREFIX = 'room-sensors_';
 // How far the pointer moves, in metres, before a drag aims rather than a click placing.
@@ -199,10 +200,22 @@ function Score({ result }) {
 }
 
 function Slider({ label, limits, value, onChange }) {
+  const gesture = useRef(null);
+  const begin = () => {
+    gesture.current = {};
+  };
   return (
     <label className="flex flex-col justify-between gap-1 min-w-32 flex-1">
       <span className="label">{label}</span>
-      <input type="range" className="pixel-range" {...limits} value={value} onChange={(e) => onChange(Number(e.target.value))} />
+      <input
+        type="range"
+        className="pixel-range"
+        {...limits}
+        value={value}
+        onPointerDown={begin}
+        onKeyDown={begin}
+        onChange={(e) => onChange(Number(e.target.value), gesture.current)}
+      />
     </label>
   );
 }
@@ -217,7 +230,7 @@ function Weights({ weights, onChange }) {
           label={`${weight} ${weights[part].toFixed(2)}`}
           limits={WEIGHT_LIMITS}
           value={weights[part]}
-          onChange={(value) => onChange({ [part]: value })}
+          onChange={(value, gesture) => onChange({ [part]: value }, gesture)}
         />
       ))}
       <button className="pixel-button self-end" disabled={atDefaults} onClick={() => onChange(DEFAULT_WEIGHTS)}>
@@ -230,7 +243,7 @@ function Weights({ weights, onChange }) {
 const metres = (m) => String(Number(m.toFixed(2)));
 
 function SpecSliders({ spec, onChange }) {
-  const set = (key) => (value) => onChange({ [key]: value });
+  const set = (key) => (value, gesture) => onChange({ [key]: value }, gesture);
   return (
     <>
       <Slider label={`Angle ${spec.fovDegrees}°`} limits={SENSOR_LIMITS.fovDegrees} value={spec.fovDegrees} onChange={set('fovDegrees')} />
@@ -268,25 +281,43 @@ function Selected({ selection, door, furniture, sensors, onEdit, onDelete }) {
         </label>
       )}
       {selection.kind === 'sensor' && (
-        <SpecSliders spec={sensors[selection.index]} onChange={(spec) => onEdit({ type: 'spec', index: selection.index, spec })} />
+        <SpecSliders spec={sensors[selection.index]} onChange={(spec, gesture) => onEdit({ type: 'spec', index: selection.index, spec }, gesture)} />
       )}
       {selection.kind !== 'room' && <button className="pixel-button" data-variant="danger" onClick={onDelete}>Delete</button>}
     </div>
   );
 }
 
-/** The plan, loaded once from storage and stored again after each edit. */
+const apply = (history, change) => change(history);
+
 function usePlan() {
   const [stored, store] = useLocalStorage('plan', null, { prefix: PREFIX });
-  const [plan, onEdit] = useReducer(edit, stored, parsePlan);
+  const [history, change] = useReducer(apply, stored, (value) => start(parsePlan(value)));
+  const plan = history.present;
   useEffect(() => store(plan), [plan, store]);
-  return [plan, onEdit];
+  return [history, change];
 }
 
 export function App() {
-  const [plan, onEdit] = usePlan();
+  const [history, change] = usePlan();
+  const plan = history.present;
+  const onEdit = (action, gesture) => change((h) => record(h, edit(h.present, action), gesture));
   const [tool, setTool] = useState('room');
   const [selection, setSelection] = useState(null);
+  // An index left selected would land on whatever takes that place in the plan stepped to.
+  const step = useCallback((move) => {
+    change(move);
+    setSelection(null);
+  }, [change]);
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'z') return;
+      e.preventDefault();
+      step(e.shiftKey ? redo : undo);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [step]);
   const { room, furniture, door, seats, sensors } = plan;
 
   const samples = useMemo(() => room && sampleScene({ room, furniture, door, seats }), [room, furniture, door, seats]);
@@ -302,7 +333,7 @@ export function App() {
   const drafting = plan.draft.length > 0;
   const hasRoom = room !== null;
   useEffect(() => {
-    if (!drafting) choose(hasRoom ? 'select' : 'room');
+    if (!drafting || !hasRoom) choose(hasRoom ? 'select' : 'room');
   }, [drafting, hasRoom]);
 
   const place = (action) => {
@@ -331,6 +362,8 @@ export function App() {
           </button>
         ))}
         {tool === 'room' && plan.draft.length >= 3 && <button className="pixel-button" onClick={() => onEdit({ type: 'close' })}>Close room</button>}
+        <button className="pixel-button" disabled={history.past.length === 0} onClick={() => step(undo)}>Undo</button>
+        <button className="pixel-button" disabled={history.future.length === 0} onClick={() => step(redo)}>Redo</button>
         <button className="pixel-button" data-variant="danger" onClick={() => onEdit({ type: 'clear' })}>Clear</button>
       </div>
       {tool === 'select' && (
@@ -343,7 +376,7 @@ export function App() {
       <SectionLabel className="mt-6">Find sensors</SectionLabel>
       <p>Search the walls for where sensors with this viewing angle and range see the most, and replace the sensors placed with them.</p>
       <div role="group" aria-label="Search with" className="flex flex-wrap gap-x-4 gap-y-2">
-        <SpecSliders spec={plan.searchWith} onChange={(spec) => onEdit({ type: 'search with', spec })} />
+        <SpecSliders spec={plan.searchWith} onChange={(spec, gesture) => onEdit({ type: 'search with', spec }, gesture)} />
       </div>
       <div className="flex flex-wrap gap-2">
         <button className="pixel-button" data-variant="primary" disabled={!room} onClick={find(bestSingle)}>Find 1 sensor</button>
@@ -352,7 +385,7 @@ export function App() {
 
       <SectionLabel className="mt-6">Score</SectionLabel>
       {result ? <Score result={result} /> : <p>Close a room to score it.</p>}
-      <Weights weights={plan.weights} onChange={(weights) => onEdit({ type: 'weights', weights })} />
+      <Weights weights={plan.weights} onChange={(weights, gesture) => onEdit({ type: 'weights', weights }, gesture)} />
     </main>
   );
 }
