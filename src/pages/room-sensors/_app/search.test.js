@@ -1,6 +1,6 @@
 import { describe, test, expect } from 'vitest';
 import { FP300, parseRoom, perimeterPoint } from './geometry.js';
-import { sampleScene, seenBy, union, score } from './scoring.js';
+import { sampleScene, seenBy, union, score, DEFAULT_WEIGHTS } from './scoring.js';
 import { candidates, bestSingle, bestPair, FACINGS } from './search.js';
 
 const pt = (x, y) => ({ x, y });
@@ -21,7 +21,7 @@ const SEEDS = [1, 2, 3, 4, 5, 6, 7, 8];
 
 const rescore = (scene, sensors) => {
   const samples = sampleScene(scene);
-  return score(samples, sensors.map((s) => seenBy(scene.room, samples, s)).reduce(union));
+  return score(samples, sensors.map((s) => seenBy(scene.room, samples, s)).reduce(union), DEFAULT_WEIGHTS);
 };
 
 describe('candidates', () => {
@@ -48,55 +48,55 @@ describe('candidates', () => {
 describe('bestSingle', () => {
   test('scores the sensor it returns as scoring would', () => {
     const scene = { ...empty, room: lShape };
-    const { sensors, score: s } = bestSingle(scene, FP300);
+    const { sensors, score: s } = bestSingle(scene, FP300, DEFAULT_WEIGHTS);
     expect(sensors).toHaveLength(1);
     expect(s).toEqual(rescore(scene, sensors));
   });
 
   test('is no worse than any candidate', () => {
     const scene = { ...empty, room: lShape };
-    const { score: s } = bestSingle(scene, FP300);
+    const { score: s } = bestSingle(scene, FP300, DEFAULT_WEIGHTS);
     candidates(lShape, FP300).forEach((c) => expect(rescore(scene, [c]).total).toBeLessThanOrEqual(s.total));
   });
 
   test('goes where it sees the front of a person, at the far end of a hall', () => {
     const scene = { ...empty, room: hall, seats: [{ x: 1, y: 12, facing: DOWN }] };
-    expect(bestSingle(scene, FP300).score.parts.front).toBe(1);
+    expect(bestSingle(scene, FP300, DEFAULT_WEIGHTS).score.parts.front).toBe(1);
   });
 
   test('breaks ties between equally good sensors in the order random gives, never at the cost of the score', () => {
-    const runs = SEEDS.map((seed) => bestSingle(empty, FP300, seeded(seed)));
+    const runs = SEEDS.map((seed) => bestSingle(empty, FP300, DEFAULT_WEIGHTS, seeded(seed)));
     expect(new Set(runs.map((r) => r.score.total)).size).toBe(1);
-    expect(runs[0].score.total).toBe(bestSingle(empty, FP300).score.total);
+    expect(runs[0].score.total).toBe(bestSingle(empty, FP300, DEFAULT_WEIGHTS).score.total);
     expect(new Set(runs.map((r) => JSON.stringify(r.sensors))).size).toBeGreaterThan(1);
-    expect(bestSingle(empty, FP300, seeded(1))).toEqual(runs[0]);
+    expect(bestSingle(empty, FP300, DEFAULT_WEIGHTS, seeded(1))).toEqual(runs[0]);
   });
 
   test('takes the spec it is given', () => {
     const narrow = { fovDegrees: 60, range: 3 };
-    expect(bestSingle(empty, narrow).sensors[0]).toMatchObject(narrow);
+    expect(bestSingle(empty, narrow, DEFAULT_WEIGHTS).sensors[0]).toMatchObject(narrow);
   });
 });
 
 describe('bestPair', () => {
   test('scores the pair it returns as scoring would', () => {
     const scene = { ...empty, room: lShape };
-    const { sensors, score: s } = bestPair(scene, FP300);
+    const { sensors, score: s } = bestPair(scene, FP300, DEFAULT_WEIGHTS);
     expect(sensors).toHaveLength(2);
     expect(s).toEqual(rescore(scene, sensors));
   });
 
   test('breaks ties between equally good pairs in the order random gives, never at the cost of the score', () => {
-    const runs = SEEDS.map((seed) => bestPair(empty, FP300, seeded(seed)));
+    const runs = SEEDS.map((seed) => bestPair(empty, FP300, DEFAULT_WEIGHTS, seeded(seed)));
     expect(new Set(runs.map((r) => r.score.total)).size).toBe(1);
-    expect(runs[0].score.total).toBe(bestPair(empty, FP300).score.total);
+    expect(runs[0].score.total).toBe(bestPair(empty, FP300, DEFAULT_WEIGHTS).score.total);
     expect(new Set(runs.map((r) => JSON.stringify(r.sensors))).size).toBeGreaterThan(1);
   });
 
   test('covers a hall longer than one sensor can reach', () => {
     const scene = { ...empty, room: hall };
-    const single = bestSingle(scene, FP300).score;
-    const pair = bestPair(scene, FP300).score;
+    const single = bestSingle(scene, FP300, DEFAULT_WEIGHTS).score;
+    const pair = bestPair(scene, FP300, DEFAULT_WEIGHTS).score;
     expect(single.parts.room).toBeLessThan(0.8);
     expect(pair.parts.room).toBeGreaterThan(single.parts.room);
     expect(pair.total).toBeGreaterThan(single.total);
@@ -112,8 +112,8 @@ describe('bestPair', () => {
     };
     const samples = sampleScene(scene);
     const views = candidates(closet, FP300).map((c) => seenBy(closet, samples, c));
-    const { score: s } = bestPair(scene, FP300);
-    views.forEach((a, i) => views.slice(i + 1).forEach((b) => expect(score(samples, union(a, b)).total).toBeLessThanOrEqual(s.total + 1e-12)));
+    const { score: s } = bestPair(scene, FP300, DEFAULT_WEIGHTS);
+    views.forEach((a, i) => views.slice(i + 1).forEach((b) => expect(score(samples, union(a, b), DEFAULT_WEIGHTS).total).toBeLessThanOrEqual(s.total + 1e-12)));
   });
 
   test('finds the sensor that fills a nook, though it is weak alone and the strong ones crowd together', () => {
@@ -126,7 +126,7 @@ describe('bestPair', () => {
       .map(({ c }) => c);
     const bestOfStrongest = Math.max(...strongest.flatMap((a, i) => strongest.slice(i + 1).map((b) => rescore(scene, [a, b]).total)));
 
-    const { score: s } = bestPair(scene, FP300);
+    const { score: s } = bestPair(scene, FP300, DEFAULT_WEIGHTS);
     expect(s.parts.room).toBe(1);
     expect(s.total).toBeGreaterThan(bestOfStrongest);
   });

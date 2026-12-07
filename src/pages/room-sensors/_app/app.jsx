@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { SectionLabel } from '../../../components/pixel/SectionLabel.jsx';
 import { useLocalStorage } from '../../../lib/useLocalStorage.js';
 import { FP300, perimeterPoint, snapToPerimeter } from './geometry.js';
-import { sampleScene, seenByAny, score } from './scoring.js';
+import { sampleScene, seenByAny, score, DEFAULT_WEIGHTS } from './scoring.js';
 import { SENSOR_LIMITS, edit, parsePlan } from './plan.js';
 import { bestPair, bestSingle } from './search.js';
 import { WORLD, drawPlan } from './canvas.js';
@@ -271,7 +271,7 @@ export function App() {
 
   const samples = useMemo(() => room && sampleScene({ room, furniture, door, seats }), [room, furniture, door, seats]);
   const view = useMemo(() => samples && { samples, flags: seenByAny(room, samples, sensors) }, [room, samples, sensors]);
-  const result = view && score(view.samples, view.flags);
+  const result = view && score(view.samples, view.flags, DEFAULT_WEIGHTS);
 
   const choose = (id) => {
     setTool(id);
@@ -297,7 +297,7 @@ export function App() {
     setSelection(null);
   };
 
-  const find = (search) => () => onEdit({ type: 'found', sensors: search({ room, furniture, door, seats }, plan.searchWith).sensors });
+  const find = (search) => () => onEdit({ type: 'found', sensors: search({ room, furniture, door, seats }, plan.searchWith, DEFAULT_WEIGHTS).sensors });
 
   return (
     <main className="flex flex-col gap-2">

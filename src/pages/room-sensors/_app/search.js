@@ -1,5 +1,5 @@
 /**
- * Searching the walls of a scene for where to put one or two sensors of a given spec `{ fovDegrees, range }`.
+ * Searching the walls of a scene for where to put one or two sensors of a given spec `{ fovDegrees, range }`, scored by `weights` as `score` takes them.
  * Sensors are as `seenBy` takes them: `{ edge, t, facing, fovDegrees, range }`.
  */
 import { perimeterPoint } from './geometry.js';
@@ -35,11 +35,11 @@ const shuffled = (items, random) => {
 };
 
 /** Every candidate's view, in an order drawn from `random`, so that the searches' first-best-wins breaks ties at random. */
-const viewsOf = (scene, spec, random) => {
+const viewsOf = (scene, spec, weights, random) => {
   const samples = sampleScene(scene);
   const views = shuffled(candidates(scene.room, spec), random).map((sensor) => {
     const flags = seenBy(scene.room, samples, sensor);
-    return { sensors: [sensor], flags, score: score(samples, flags) };
+    return { sensors: [sensor], flags, score: score(samples, flags, weights) };
   });
   return { samples, views };
 };
@@ -47,8 +47,8 @@ const viewsOf = (scene, spec, random) => {
 const best = (views) => views.reduce((a, b) => (b.score.total > a.score.total ? b : a));
 
 /** The best single sensor, `{ sensors: [sensor], score }`, from every candidate; among equals, the first in an order drawn from `random`. */
-export const bestSingle = (scene, spec, random = Math.random) => {
-  const { sensors, score } = best(viewsOf(scene, spec, random).views);
+export const bestSingle = (scene, spec, weights, random = Math.random) => {
+  const { sensors, score } = best(viewsOf(scene, spec, weights, random).views);
   return { sensors, score };
 };
 
@@ -56,8 +56,8 @@ export const bestSingle = (scene, spec, random = Math.random) => {
  * Each view's flags as bits, 32 to a word, with the samples of each kind in words of their own,
  * so that the words of two views OR together into their union, and each word carries the share of the total of every sample in it.
  */
-const packed = (samples, views) => {
-  const share = shares(samples);
+const packed = (samples, views, weights) => {
+  const share = shares(samples, weights);
   const byKind = new Map();
   samples.forEach(({ kind }, i) => {
     if (!byKind.has(kind)) byKind.set(kind, []);
@@ -88,9 +88,9 @@ const popcount = (n) => {
 };
 
 /** The best pair of sensors, `{ sensors: [a, b], score }`, from every pair of candidates; among equals, the first in an order drawn from `random`. */
-export const bestPair = (scene, spec, random = Math.random) => {
-  const { samples, views } = viewsOf(scene, spec, random);
-  const { words, bits, wordShares } = packed(samples, views);
+export const bestPair = (scene, spec, weights, random = Math.random) => {
+  const { samples, views } = viewsOf(scene, spec, weights, random);
+  const { words, bits, wordShares } = packed(samples, views, weights);
   let top = { total: -Infinity, pair: null };
   for (let a = 0; a < views.length; a++)
     for (let b = a + 1; b < views.length; b++) {
@@ -99,5 +99,5 @@ export const bestPair = (scene, spec, random = Math.random) => {
       if (total > top.total) top = { total, pair: [views[a], views[b]] };
     }
   const [a, b] = top.pair;
-  return { sensors: [...a.sensors, ...b.sensors], score: score(samples, union(a.flags, b.flags)) };
+  return { sensors: [...a.sensors, ...b.sensors], score: score(samples, union(a.flags, b.flags), weights) };
 };
