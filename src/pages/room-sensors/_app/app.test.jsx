@@ -45,6 +45,16 @@ describe('Room Sensors', () => {
     ['Furniture', 'Door', 'Seat', 'Sensor'].forEach((tool) => expect(screen.getByRole('button', { name: tool }).disabled).toBe(true));
   });
 
+  test('the plan sits right under the tools, with no instructions between them, whichever tool is chosen', () => {
+    render(<App />);
+    drawSquareRoom();
+    ['Select', 'Room', 'Furniture', 'Door', 'Seat', 'Sensor'].forEach((tool) => {
+      const button = screen.getByRole('button', { name: tool });
+      fireEvent.click(button);
+      expect(button.parentElement.nextElementSibling).toBe(screen.getByLabelText('Room plan'));
+    });
+  });
+
   test('clicking back on the first corner closes the room, which no sensor yet sees', () => {
     render(<App />);
     drawSquareRoom();

@@ -19,12 +19,12 @@ const UP = -Math.PI / 2;
 const REACH_PX = 16;
 
 const TOOLS = [
-  { id: 'select', label: 'Select', hint: 'Click something placed to select it; Delete removes it. Drag furniture or a seat to move it, a sensor or the door to slide it along the walls, furniture’s corners to resize it, the room’s corners to move them, or the handle ahead of a seat or sensor to turn it.' },
-  { id: 'room', label: 'Room', hint: 'Click each corner, then click the first again or Close room.' },
-  { id: 'furniture', label: 'Furniture', hint: 'Drag out a piece of furniture.' },
-  { id: 'door', label: 'Door', hint: 'Click a wall at least 90 cm long.' },
-  { id: 'seat', label: 'Seat', hint: 'Click inside the room, and drag the way the person faces.' },
-  { id: 'sensor', label: 'Sensor', hint: 'Click a wall, and drag the way the sensor faces.' },
+  { id: 'select', label: 'Select' },
+  { id: 'room', label: 'Room' },
+  { id: 'furniture', label: 'Furniture' },
+  { id: 'door', label: 'Door' },
+  { id: 'seat', label: 'Seat' },
+  { id: 'sensor', label: 'Sensor' },
 ];
 
 const PARTS = [
@@ -345,7 +345,6 @@ export function App() {
         {tool === 'room' && plan.draft.length >= 3 && <button className="pixel-button" onClick={() => onEdit({ type: 'close' })}>Close room</button>}
         <button className="pixel-button" data-variant="danger" onClick={() => onEdit({ type: 'clear' })}>Clear</button>
       </div>
-      <p className="label">{TOOLS.find(({ id }) => id === tool).hint}</p>
       <Plan plan={plan} view={view} tool={tool} selected={selected} onEdit={onEdit} onSelect={setSelection} onDelete={deleteSelected} />
       {selected && <Selected selection={selected} door={door} furniture={furniture} onEdit={onEdit} onDelete={deleteSelected} />}
 
