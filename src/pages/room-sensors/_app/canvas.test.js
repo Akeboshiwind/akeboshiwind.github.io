@@ -28,7 +28,7 @@ const UP = -Math.PI / 2;
 const DOWN = Math.PI / 2;
 
 describe('drawPlan', () => {
-  test('numbers each piece of furniture, seat and sensor as its row in the Placed list', () => {
+  test('numbers each piece of furniture, seat and sensor from 1, in the order it is stored in the plan', () => {
     const room = parseRoom([pt(1, 1), pt(6, 1), pt(6, 6), pt(1, 6)]);
     const plan = {
       ...EMPTY,
