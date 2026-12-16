@@ -1,0 +1,44 @@
+---
+// A page of its own, not on the pixel layout: tool.css styles bare body, header and button, and the editor's body
+// is the whole page. It is the tool's own index.html, with the blog's head and a way home added; the modules
+// and tool.css are served beside it from public/video-to-wireframe/, by the same relative URLs as in the tool.
+import Favicons from '../../components/Favicons.astro';
+import ThemeInit from '../../components/ThemeInit.astro';
+import tool from './_app/index.html?raw';
+
+const between = (html: string, open: string, close: string) => {
+  const start = html.indexOf(open);
+  const end = html.indexOf(close, start);
+  if (start < 0 || end < 0) throw new Error(`video-to-wireframe: _app/index.html has no ${open}…${close}`);
+  return html.slice(start + open.length, end);
+};
+const insertAfter = (html: string, anchor: string, extra: string) => {
+  if (html.split(anchor).length !== 2) throw new Error(`video-to-wireframe: _app/index.html must hold ${anchor} once`);
+  return html.replace(anchor, anchor + extra);
+};
+
+const home = import.meta.env.BASE_URL;
+const head = between(tool, '<head>', '</head>')
+  .replace(/<meta charset[^>]*>/, '')
+  .replace(/<title>.*?<\/title>/s, '');
+let body = between(tool, '<body>', '</body>');
+body = insertAfter(body, '<section id="start" hidden>', `<p><a class="home" href="${home}">← Home</a></p>`);
+body = insertAfter(body, '<header>', `<a class="home" href="${home}" title="Back to the blog">← Home</a>`);
+---
+<!doctype html>
+<html lang="en">
+<head>
+  <ThemeInit />
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Video to wireframe</title>
+  <meta name="description" content="Turn a screen recording of an app into a clickable wireframe. The video never leaves your browser.">
+  <Favicons />
+  <Fragment set:html={head} />
+  <style is:inline>
+    a.home { color: var(--text-2); text-decoration: none; white-space: nowrap; }
+    a.home:hover { color: var(--text-1); }
+  </style>
+</head>
+<body set:html={body} />
+</html>
