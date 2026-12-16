@@ -54,7 +54,7 @@
 <body>
 <p id="startup-failed" class="banner" role="alert" hidden><span>This page didn't start: <b></b></span> <span>A content blocker may be blocking part of this page; allow this site and reload.</span></p>
 <noscript><p class="banner">This page needs JavaScript, which is off for it.</p></noscript>
-<section id="start" hidden>
+<section id="start">
   <h1>Video to wireframe</h1>
   <p class="hint">Pick a screen recording. It never leaves this computer: the page decodes it here, and keeps the project in this browser.</p>
   <p><button id="open-video" class="primary">Open a video…</button> <button id="open-file" title="A project file saved before, and then the video it was made from">Open project file…</button> <span id="start-busy" role="status"></span></p>
@@ -65,7 +65,7 @@
   <input id="start-project-file" type="file" accept=".json,application/json" hidden>
   <p id="start-warning" class="banner" hidden>This browser keeps nothing for this page, as in a private window: a project's edits go when its tab closes.</p>
   <h2>Projects in this browser</h2>
-  <p id="no-projects" class="hint">None yet: open a video to start one.</p>
+  <p id="no-projects" class="hint" hidden>None yet: open a video to start one.</p>
   <ul id="projects"></ul>
 </section>
 <div id="conflict" class="banner" role="alert" hidden>

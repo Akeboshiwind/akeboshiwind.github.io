@@ -22,7 +22,7 @@ const head = between(tool, '<head>', '</head>')
   .replace(/<meta charset[^>]*>/, '')
   .replace(/<title>.*?<\/title>/s, '');
 let body = between(tool, '<body>', '</body>');
-body = insertAfter(body, '<section id="start" hidden>', `<p><a class="home" href="${home}">← Home</a></p>`);
+body = insertAfter(body, '<section id="start">', `<p><a class="home" href="${home}">← Home</a></p>`);
 body = insertAfter(body, '<header>', `<a class="home" href="${home}" title="Back to the blog">← Home</a>`);
 ---
 <!doctype html>
@@ -40,5 +40,5 @@ body = insertAfter(body, '<header>', `<a class="home" href="${home}" title="Back
     a.home:hover { color: var(--text-1); }
   </style>
 </head>
-<body set:html={body} />
+<body data-mode="start" set:html={body} />
 </html>
