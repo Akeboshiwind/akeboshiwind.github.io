@@ -1,0 +1,1 @@
+import{r as a}from"./index.CuLfrH7X.js";const S=(c,r,{prefix:u="",parse:l=t=>t}={})=>{const t=u+c,[e,n]=a.useState(()=>{let o;try{const s=localStorage.getItem(t);if(s===null)return r;o=JSON.parse(s)}catch{return r}return l(o)});return a.useEffect(()=>{try{localStorage.setItem(t,JSON.stringify(e))}catch{}},[e,t]),[e,n]};export{S as u};
