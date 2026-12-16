@@ -1,0 +1,10 @@
+{
+  "title": "Video to Wireframe",
+  "stage": "scribble",
+  "published": "2026-12-16",
+  "description": "Turn a screen recording of an app into a clickable wireframe: cut crops from its frames, arrange them into screens, link them with hotspots, and export one HTML page. The video never leaves your browser.",
+  "tags": [],
+  "category": "images",
+  "icon": "video",
+  "dither": "ui"
+}

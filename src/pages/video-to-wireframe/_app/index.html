@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Wireframe curation</title>
+<link rel="stylesheet" href="tool.css">
+<script>
+// A classic script, so it runs where the modules don't: a module that fails to load fails them all, as a content
+// blocker that drops one by its name does, and the page would sit on the bare editor saying nothing.
+(() => {
+  let settled = false;
+  const fail = (why) => {
+    if (settled) return;
+    settled = true;
+    Promise.resolve(why).then((text) => {
+      const message = document.getElementById("startup-failed");
+      message.querySelector("b").textContent = text;
+      message.hidden = false;
+    });
+  };
+  const name = (url) => new URL(url).pathname.split("/").pop();
+  // The browser doesn't say which module failed, so fetch the graph again, as the blocker would see it.
+  const missing = async (url, seen = new Set()) => {
+    if (seen.has(url)) return null;
+    seen.add(url);
+    let text;
+    try {
+      const res = await fetch(url);
+      if (!res.ok) return url;
+      text = await res.text();
+    } catch {
+      return url;
+    }
+    for (const [, dep] of text.matchAll(/from\s*"(\.\.?\/[^"]+)"/g)) {
+      const failed = await missing(new URL(dep, url).href, seen);
+      if (failed) return failed;
+    }
+    return null;
+  };
+  addEventListener("error", (e) => {
+    if (e.target instanceof HTMLScriptElement) {
+      fail(missing(e.target.src).then((url) => (url ? `${name(url)} didn't load.` : "part of it didn't load.")));
+    } else if (e instanceof ErrorEvent && e.filename.startsWith(new URL(".", location.href).href)) {
+      fail(`${e.message} (${name(e.filename)})`);
+    }
+  }, true);
+  addEventListener("tool-started", () => { settled = true; });
+  addEventListener("tool-failed", (e) => fail(e.detail?.message ?? String(e.detail)));
+  addEventListener("load", () => setTimeout(() => fail("it hadn't started once the page loaded."), 1000));
+})();
+</script>
+<script type="module" src="tool.js"></script>
+</head>
+<body>
+<p id="startup-failed" class="banner" role="alert" hidden><span>This page didn't start: <b></b></span> <span>A content blocker may be blocking part of this page; allow this site and reload.</span></p>
+<noscript><p class="banner">This page needs JavaScript, which is off for it.</p></noscript>
+<section id="start">
+  <h1>Video to wireframe</h1>
+  <p class="hint">Pick a screen recording. It never leaves this computer: the page decodes it here, and keeps the project in this browser.</p>
+  <p><button id="open-video" class="primary">Open a video…</button> <button id="open-file" title="A project file saved before, and then the video it was made from">Open project file…</button> <span id="start-busy" role="status"></span></p>
+  <p id="start-error" class="banner" role="alert" hidden></p>
+  <p id="start-broken" class="banner" role="alert" hidden><span id="start-broken-text"></span> <span class="actions"><button id="start-fresh">Start fresh (keeps the broken record as a downloadable file)</button></span></p>
+  <p id="start-import" class="banner" hidden><span id="start-import-text"></span> <span class="actions"><button id="start-import-video" class="primary">Pick its video…</button></span></p>
+  <input id="video-file" type="file" accept="video/mp4,video/quicktime,.mp4,.mov,.m4v" hidden>
+  <input id="start-project-file" type="file" accept=".json,application/json" hidden>
+  <p id="start-warning" class="banner" hidden>This browser keeps nothing for this page, as in a private window: a project's edits go when its tab closes.</p>
+  <h2>Projects in this browser</h2>
+  <p id="no-projects" class="hint" hidden>None yet: open a video to start one.</p>
+  <ul id="projects"></ul>
+</section>
+<div id="conflict" class="banner" role="alert" hidden>
+  <b>Another tab saved this project first.</b>
+  <span>This tab saves nothing until you choose: load that version, dropping this tab's edits, or keep this tab's, overwriting that version.</span>
+  <div class="actions"><button id="conflict-theirs" class="secondary">Load that version</button> <button id="conflict-mine" class="secondary">Keep mine</button></div>
+</div>
+<header>
+  <button id="show-tree" class="icon" title="Show the screens tree ({)" aria-label="Show the screens tree">◧</button>
+  <span class="logo"></span><span class="title">Wireframe</span>
+  <span id="recording" class="chip"></span>
+  <span id="frames-warning" class="chip warning" role="note"></span>
+  <span class="spacer"></span>
+  <button id="undo" class="icon" title="Undo (Cmd/Ctrl+Z)" aria-label="Undo">↶</button>
+  <button id="redo" class="icon" title="Redo (Cmd/Ctrl+Shift+Z)" aria-label="Redo">↷</button>
+  <span class="sep"></span>
+  <span id="save-state" class="pill"></span>
+  <button id="save-retry" hidden>Retry</button>
+  <button id="save" title="Cmd/Ctrl+S">Save</button>
+  <button id="nudge" class="nudge" title="This browser may delete what it keeps for a site after 7 days without a visit, as Safari does: a project file keeps the project anywhere" hidden>Save a project file</button>
+  <button id="file-save" title="Download the project as project.json, without its undo history">Save project file…</button>
+  <button id="file-open" title="Replace the project with a project.json, as one edit undo takes back">Open project file…</button>
+  <input id="project-file" type="file" accept=".json,application/json" hidden>
+  <span class="sep"></span>
+  <button id="help-open">? Shortcuts</button>
+  <button id="preview-open" class="secondary" title="P">Preview</button>
+  <button id="export" class="primary">Export</button>
+  <button id="show-inspector" class="icon" title="Show the inspector (})" aria-label="Show the inspector">◨</button>
+</header>
+<main>
+  <aside id="tree" class="panel">
+    <div class="panel-head">Screens<span class="spacer"></span><button id="toggle-tree" class="icon" title="Hide the screens tree ({)" aria-label="Hide the screens tree">◧</button></div>
+    <form id="new-screen">
+      <input name="screenName" placeholder="New screen name" required>
+      <label title="Starts as under the selected screen">under <select name="parent"></select></label>
+      <button>Create screen</button>
+    </form>
+    <input id="tree-filter" type="search" placeholder="Filter screens" aria-label="Filter screens">
+    <ul id="screens" class="scrolls"></ul>
+    <div id="tree-foot">
+      <div class="line"><span class="swatch"></span><span id="switch-state"></span><span class="spacer"></span><button id="draw-switch" title="Drag a box on the screen over where the app lets you switch between its versions (S)"></button></div>
+      <div class="line">
+        <button id="add-variant">＋ Add variant</button>
+        <form id="new-variant" hidden><input name="variantName" placeholder="New variant name" required aria-label="New variant name"> <button>Add</button></form>
+      </div>
+    </div>
+    <div id="variant-menu" role="dialog" aria-label="Variant" hidden>
+      <label title="Enter renames, Esc puts it back">Name <input id="variant-name"></label>
+      <label>Home <select id="variant-home"></select></label>
+      <button id="delete-variant" class="danger">Delete variant</button>
+    </div>
+  </aside>
+  <section id="source-panel" class="panel">
+    <div class="panel-head">Source<span class="spacer"></span><button id="expand-source" title="E">Expand</button></div>
+    <div id="frame-area">
+      <div id="frame-view" class="stage" data-area="frame">
+        <div class="sizer"></div><div class="content"><canvas id="frame"></canvas><div id="crop" class="marquee" hidden></div><div id="sources"></div><div id="frame-handles"></div></div>
+      </div>
+    </div>
+    <div class="crop-card">
+      <span id="crop-info">Drag on the frame to select a crop.</span>
+      <button id="add-crop" class="primary" title="Enter">Add crop to screen</button>
+    </div>
+    <div id="frame-crops-sec" hidden>
+      <h3>Crops from this frame</h3>
+      <ul id="frame-crops"></ul>
+    </div>
+    <div id="film-sec">
+      <h3>Frames this screen uses</h3>
+      <div id="film"></div>
+    </div>
+  </section>
+  <div id="split" role="separator" aria-orientation="vertical" aria-label="Source and screen split" aria-valuemin="0" aria-valuemax="100" tabindex="0"
+    title="Drag, or ← and → with it focused, to share the width between the source and the screen; double-click for an even split"></div>
+  <section id="canvas-pane">
+    <div class="panel-head"><span id="breadcrumb"></span><span class="spacer"></span><span id="screen-size"></span></div>
+    <div id="modes" class="toolbar">
+      <div class="seg" role="radiogroup" aria-label="Mode">
+        <label title="V"><input type="radio" name="mode" value="move" checked> Select <kbd>V</kbd></label>
+        <label title="H"><input type="radio" name="mode" value="hotspot"> Hotspot <kbd>H</kbd></label>
+        <label title="S: drag on the screen over where the app lets you switch between its versions: on every screen, a click there goes to the next variant's home"><input type="radio" name="mode" value="switch"> Variant switch <kbd>S</kbd></label>
+      </div>
+      <span class="spacer"></span>
+      <button id="expand" title="F">Expand</button>
+    </div>
+    <div id="canvas">
+      <div id="screen-view" class="stage" data-area="screen">
+        <div class="sizer"></div><div class="content"><div id="screen-render"></div><div id="from-frame"></div><div id="overlay"></div></div>
+      </div>
+      <div id="zoom" class="zoom" role="group" aria-label="Zoom and tags">
+        <button id="labels" title="Show every hotspot's tag, not only the selected one's and those it inherits or hides" aria-pressed="false">Labels</button>
+        <button id="zoom-out" class="icon" title="Zoom out" aria-label="Zoom out">−</button>
+        <button id="zoom-fit" title="Fit to the width"></button>
+        <button id="zoom-in" class="icon" title="Zoom in, up to 400%" aria-label="Zoom in">+</button>
+      </div>
+      <p id="canvas-empty" hidden>No screen yet — name one under <b>Screens</b> and press Enter</p>
+    </div>
+  </section>
+  <aside id="inspector" class="panel">
+    <div class="panel-head">Inspector<span class="spacer"></span><button id="toggle-inspector" class="icon" title="Hide the inspector (})" aria-label="Hide the inspector">◨</button></div>
+    <form id="pending-hotspot" class="sec" hidden>
+      <h3>New hotspot</h3>
+      <label>Goes to <select name="action"></select></label>
+      <div class="actions"><button class="primary">Add hotspot</button></div>
+    </form>
+    <div id="item-bar" class="sec scrolls">
+      <h3><span id="item-kind">Selected item</span> <span id="item-badge" class="badge" hidden></span></h3>
+      <p id="item-none" class="hint">Click a crop or hotspot on the screen to select it.</p>
+      <div id="shared-from" class="banner" hidden><b id="shared-from-head"></b>
+        <div><span id="shared-from-text"></span> <b id="shared-from-name"></b></div>
+        <div class="actions"><button id="go-to-owner" class="secondary">Go to it</button> <button id="hide-here" class="secondary" title="Take it off this screen and every screen under it">Hide here</button> <button id="show-here" class="secondary" title="Put it back on this screen and every screen under it">Show here</button> <button id="go-to-hider" class="secondary"></button></div></div>
+      <label id="goes-to-field" title="G" hidden>Goes to <select id="goes-to"></select></label>
+      <span id="goes-to-shown" hidden>Goes to <b id="goes-to-path"></b></span>
+      <div id="item-facts"></div>
+      <button id="share" class="toggle" role="switch" aria-checked="false" title="Show it on every screen under this one" hidden>Share with screens below</button>
+      <div class="actions">
+        <button id="show-in-video" class="secondary" title="R">Show in video</button>
+        <button id="lower" class="secondary" title="[">Send back</button>
+        <button id="raise" class="secondary" title="]">Bring forward</button>
+        <button id="copy-selected" class="secondary" title="Cmd/Ctrl+C">Copy</button>
+        <button id="cut-selected" class="secondary" title="Cmd/Ctrl+X">Cut</button>
+        <button id="delete-selected" class="danger" title="Delete">Delete</button>
+      </div>
+    </div>
+    <div id="screen-bar" class="sec">
+      <h3>Screen</h3>
+      <span id="screen-variant"></span>
+      <label title="Enter renames, Esc cancels">Name <input id="screen-name"></label>
+      <label>Parent <select id="parent"></select></label>
+      <div class="actions"><button id="duplicate-screen" class="secondary" title="Copy this screen, as a child of it, for a tab or open state">Duplicate screen</button> <button id="delete-screen" class="danger">Delete screen</button></div>
+    </div>
+  </aside>
+  <section id="timeline-panel">
+    <div class="transport">
+      <span id="timecode"></span>
+      <span id="where">loading…</span>
+      <span id="rate"></span>
+      <span class="spacer"></span>
+      <form id="new-annotation" class="bar" hidden>
+        <span id="new-annotation-span"></span>
+        <label>Track <input name="track" list="tracks" required></label>
+        <label>Label <input name="label" required></label>
+        <button class="primary">Add annotation</button>
+        <button type="button" id="new-annotation-cancel" title="Esc">Cancel</button>
+      </form>
+      <div id="annotation-edit" class="bar" hidden>
+        <span id="annotation-span"></span>
+        <label title="Enter changes it, Esc cancels">Track <input id="annotation-track" list="tracks"></label>
+        <label title="Enter changes it, Esc cancels">Label <input id="annotation-label"></label>
+        <button id="annotation-in" title="Start it at the current frame">Set in</button>
+        <button id="annotation-out" title="End it at the current frame, which makes a point a range">Set out</button>
+        <button id="annotation-delete" class="danger">Delete annotation</button>
+      </div>
+    </div>
+    <datalist id="tracks"></datalist>
+    <div id="track-area">
+      <div class="track-row"><span class="track-name"></span><div id="timeline" data-area="frame"><div id="ruler"></div><div id="playhead-grab" title="Drag to scrub"></div></div></div>
+      <div class="track-row"><span class="track-name" title="A mark at each frame a crop was taken from: green for this screen's">Used</span><div id="used" data-area="frame"></div></div>
+      <div id="lanes" class="scrolls" data-area="frame"></div>
+      <div id="track-marks"><div><div id="inout" hidden></div><div id="draft-marks"></div><div id="playhead"></div></div></div>
+    </div>
+  </section>
+</main>
+<footer><span id="status" role="status"></span><button id="log-open" aria-expanded="false" aria-controls="log" title="The last messages" hidden></button></footer>
+<ol id="log" aria-label="Earlier messages" hidden></ol>
+<div id="toast" role="alert" hidden><span class="toast-icon" aria-hidden="true">!</span><span id="toast-text"></span></div>
+<div id="preview" hidden>
+  <div id="preview-root"></div>
+</div>
+<dialog id="help" aria-labelledby="help-title">
+  <div class="help-head">
+    <h2 id="help-title">Keyboard shortcuts</h2><span class="spacer"></span>
+    <span class="hint">Single keys never fire while typing in a field</span>
+    <button id="help-close" class="icon" title="Close (Esc)" aria-label="Close">✕</button>
+  </div>
+  <div id="help-list"></div>
+</dialog>
+</body>
+</html>
