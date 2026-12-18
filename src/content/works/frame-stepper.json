@@ -1,0 +1,10 @@
+{
+  "title": "Frame Stepper",
+  "stage": "scribble",
+  "published": "2026-12-18",
+  "description": "Play a video and step through it one frame at a time, by button, key or scrubber, and save any frame as a PNG. The video never leaves your browser.",
+  "tags": [],
+  "category": "images",
+  "icon": "video",
+  "dither": "ui"
+}
