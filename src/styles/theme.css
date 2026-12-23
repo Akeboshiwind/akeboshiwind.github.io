@@ -443,6 +443,11 @@
     color: var(--heading);
   }
 
+  /* The browser draws the picker icon, in black unless told the field is dark. */
+  [data-theme="dark"] .pixel-field:is([type="time"], [type="date"]) {
+    color-scheme: dark;
+  }
+
   .pixel-field:focus {
     border-color: var(--accent);
     outline: none;
