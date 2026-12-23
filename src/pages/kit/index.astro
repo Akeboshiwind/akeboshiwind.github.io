@@ -168,6 +168,15 @@ const swatches = ['bg', 'code-bg', 'border', 'text', 'heading', 'link', 'accent'
           <p class="pixel-num">£1,203.19</p>
           <p class="label opacity-60">.pixel-table · .pixel-num, 11px inside a table on phones</p>
 
+          <SectionLabel class="mt-4 mb-2">Blocks</SectionLabel>
+          <div class="flex">
+            <span class="pixel-block px-1 w-1/4" data-fill="solid">Solid</span>
+            <span class="pixel-block px-1 w-1/4" data-fill="stripe">Stripe</span>
+            <span class="pixel-block px-1 w-1/4" data-fill="line" data-active>Active</span>
+            <span class="pixel-block px-1 w-1/4">Empty</span>
+          </div>
+          <p class="label opacity-60">.pixel-block · a labelled stretch of a chart · data-fill="solid" | "stripe" | "line" tells kinds apart without colour · data-active outlines it</p>
+
           <SectionLabel class="mt-4 mb-2">Bleed</SectionLabel>
           <div class="pixel-bleed">
             <div class="pixel-panel bg-code-bg p-3 mx-auto w-[60rem]">Wider than the column: centred in the window, scrolling sideways once the window is narrower.</div>
