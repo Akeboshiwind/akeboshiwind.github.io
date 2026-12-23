@@ -1,0 +1,12 @@
+{
+  "title": "Christmas Cooking Planner",
+  "stage": "scribble",
+  "published": "2026-12-23",
+  "description": "Plan Christmas dinner on a timeline. Add each dish and its steps, then drag them around until there isn't too much cooking at once.",
+  "tags": [
+    "cooking"
+  ],
+  "category": "utilities",
+  "icon": "fire",
+  "dither": "ui"
+}
